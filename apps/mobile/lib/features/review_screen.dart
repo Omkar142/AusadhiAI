@@ -1,0 +1,499 @@
+import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
+
+import '../app_controller.dart';
+import '../core/l10n.dart';
+import '../domain/models.dart';
+import 'design.dart';
+
+class ReviewScreen extends StatefulWidget {
+  const ReviewScreen({super.key, required this.controller});
+  final AppController controller;
+  @override
+  State<ReviewScreen> createState() => _ReviewScreenState();
+}
+
+class _ReviewScreenState extends State<ReviewScreen> {
+  final _name = TextEditingController();
+  final _strength = TextEditingController();
+  bool _initialized = false;
+
+  AppController get c => widget.controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _syncFromDraft();
+  }
+
+  void _syncFromDraft() {
+    final d = c.pendingDraft;
+    if (d == null) return;
+    _name.text = d.fields.medicineLabel ?? '';
+    _strength.text = d.fields.printedStrength ?? '';
+    _initialized = true;
+  }
+
+  /// Rebuild draft with a patient_correction provenance row for [field].
+  ProposalDraft _withProv(ProposalDraft draft, String field, String excerpt) {
+    final prov = draft.provenance
+        .where((p) => p.field != field)
+        .toList();
+    prov.add(c.correctionProv(field, excerpt));
+    return ProposalDraft(
+      fields: draft.fields,
+      provenance: prov,
+      identityStatus: draft.identityStatus == 'unknown' && excerpt.isNotEmpty
+          ? 'patient_reported'
+          : draft.identityStatus,
+      missingFields: draft.missingFields
+          .where((f) => f != field)
+          .toList(),
+      conflicts: draft.conflicts,
+    );
+  }
+
+  void _apply(ProposalDraft Function(ProposalDraft) edit, String field, String excerpt) {
+    final cur = c.pendingDraft;
+    if (cur == null) return;
+    var next = edit(cur);
+    if (excerpt.isNotEmpty) next = _withProv(next, field, excerpt);
+    c.updatePendingDraft(next);
+    setState(() {});
+  }
+
+  ProposalDraft _editFields(ProposalDraft d, DraftFields Function(DraftFields) f) =>
+      ProposalDraft(
+        fields: f(d.fields),
+        provenance: d.provenance,
+        identityStatus: d.identityStatus,
+        missingFields: d.missingFields,
+        conflicts: d.conflicts,
+      );
+
+  ProposalDraft _editSlot(
+      ProposalDraft d, String slotRef, AdministrationSlot Function(AdministrationSlot) f) {
+    final slots = d.fields.administrations
+        .map((a) => a.slotRef == slotRef ? f(a) : a)
+        .toList();
+    return _editFields(d, (fields) => fields.copyWith(administrations: slots));
+  }
+
+  Future<void> _pickTime(AdministrationSlot slot) async {
+    final now = TimeOfDay.now();
+    final t = await showTimePicker(context: context, initialTime: now);
+    if (t == null) return;
+    final hhmm =
+        '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+    _apply((d) => _editSlot(d, slot.slotRef, (a) => a.copyWith(alertLocalTime: hhmm)),
+        'administrations.${slot.slotRef}.alert_local_time', hhmm);
+  }
+
+  Future<void> _pickDate(bool isStart) async {
+    final cur = c.pendingDraft;
+    if (cur == null) return;
+    final initial = DateTime.tryParse(
+            (isStart ? cur.fields.startDate : cur.fields.endDate) ?? '') ??
+        DateTime.now();
+    final picked = await showDatePicker(
+        context: context, initialDate: initial, firstDate: DateTime(2000), lastDate: DateTime(2100));
+    if (picked == null) return;
+    final s = DateFormat('yyyy-MM-dd').format(picked);
+    _apply(
+        (d) => _editFields(
+            d,
+            (f) => isStart
+                ? f.copyWith(startDate: s)
+                : f.copyWith(endDate: s, ongoingExplicit: false)),
+        isStart ? 'start_date' : 'end_date',
+        s);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final draft = c.pendingDraft;
+    if (draft == null) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('Review')),
+        body: const Center(
+          child: Padding(
+            padding: EdgeInsets.all(24),
+            child: Text('No draft to review yet.\nSend a message, photo, or voice note in Chat first.',
+                textAlign: TextAlign.center, style: TextStyle(fontSize: 16)),
+          ),
+        ),
+      );
+    }
+    if (!_initialized) _syncFromDraft();
+    final f = draft.fields;
+    final locale = c.locale;
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Review before saving'),
+        actions: const [Padding(padding: EdgeInsets.only(right: 12), child: MockBadge())],
+      ),
+      body: ListView(
+        padding: const EdgeInsets.only(bottom: 24),
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
+            child: Text(
+              locale == 'hi'
+                  ? 'केवल वही दिखाया गया है जो बताया गया था। अनुमान नहीं लगाया गया।'
+                  : 'Only what was reported is shown. Nothing has been guessed.',
+              style: const TextStyle(fontSize: 15),
+            ),
+          ),
+          const SectionTitle('Medicine'),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(children: [
+                TextField(
+                  controller: _name,
+                  decoration: const InputDecoration(
+                      labelText: 'Medicine name (as reported)',
+                      prefixIcon: Icon(Icons.medication_outlined)),
+                  onChanged: (v) => _apply(
+                      (d) => _editFields(d, (x) => x.copyWith(medicineLabel: v.trim())),
+                      'medicine_label', v.trim()),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: _strength,
+                  decoration: const InputDecoration(
+                      labelText: 'Printed strength if on the strip (optional)',
+                      prefixIcon: Icon(Icons.label_outline)),
+                  onChanged: (v) => _apply(
+                      (d) => _editFields(d, (x) => x.copyWith(printedStrength: v.trim())),
+                      'printed_strength', v.trim()),
+                ),
+                if (f.printedStrength != null)
+                  const Padding(
+                    padding: EdgeInsets.only(top: 8),
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text('Printed strength is not a dose — dose is set per dose below.',
+                          style: TextStyle(fontSize: 13, color: AppTokens.amber)),
+                    ),
+                  ),
+              ]),
+            ),
+          ),
+          SectionTitle(locale == 'hi' ? 'प्रत्येक खुराक' : 'Each dose'),
+          for (final slot in f.administrations) _SlotCard(
+            slot: slot,
+            onChanged: (updated, field, excerpt) =>
+                _apply((d) => _editSlot(d, slot.slotRef, (_) => updated), field, excerpt),
+            onPickTime: () => _pickTime(slot),
+          ),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: Padding(
+              padding: const EdgeInsets.only(left: 16),
+              child: TextButton.icon(
+                onPressed: () {
+                  final ref = 'slot${f.administrations.length + 1}';
+                  _apply(
+                      (d) => _editFields(
+                          d,
+                          (x) => x.copyWith(administrations: [
+                                ...x.administrations,
+                                AdministrationSlot(
+                                    slotRef: ref,
+                                    evidenceIds: d.provenance.isNotEmpty
+                                        ? [d.provenance.first.evidenceId]
+                                        : const []),
+                              ])),
+                      'administrations.$ref.dose_quantity',
+                      '');
+                },
+                icon: const Icon(Icons.add),
+                label: const Text('Add another dose time'),
+              ),
+            ),
+          ),
+          const SectionTitle('Repeat pattern'),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                DropdownButtonFormField<RecurrenceKind>(
+                  initialValue: f.recurrence == RecurrenceKind.unknown
+                      ? null
+                      : f.recurrence,
+                  hint: const Text('How does it repeat? (only if reported)'),
+                  items: const [
+                    DropdownMenuItem(value: RecurrenceKind.daily, child: Text('Every day')),
+                    DropdownMenuItem(value: RecurrenceKind.weekdays, child: Text('Selected weekdays')),
+                    DropdownMenuItem(value: RecurrenceKind.everyNdays, child: Text('Every N days')),
+                    DropdownMenuItem(value: RecurrenceKind.once, child: Text('One time only')),
+                    DropdownMenuItem(value: RecurrenceKind.unsupported, child: Text('Other pattern (keep as draft)')),
+                  ],
+                  onChanged: (v) {
+                    if (v == null) return;
+                    _apply(
+                        (d) => _editFields(d, (x) => x.copyWith(recurrence: v)),
+                        'recurrence_kind', recurrenceToJson(v));
+                  },
+                ),
+                if (f.recurrence == RecurrenceKind.weekdays) ...[
+                  const SizedBox(height: 12),
+                  Wrap(
+                    spacing: 8,
+                    children: ['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU'].map((day) {
+                      final selected = (f.weekdays ?? []).contains(day);
+                      return FilterChip(
+                        label: Text(day),
+                        selected: selected,
+                        onSelected: (sel) {
+                          final days = {...(f.weekdays ?? [])};
+                          sel ? days.add(day) : days.remove(day);
+                          final sorted = ['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU']
+                              .where(days.contains)
+                              .toList();
+                          _apply(
+                              (d) => _editFields(d, (x) => x.copyWith(weekdays: sorted)),
+                              'weekdays', sorted.join(','));
+                        },
+                      );
+                    }).toList(),
+                  ),
+                ],
+                if (f.recurrence == RecurrenceKind.everyNdays) ...[
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    initialValue: f.intervalDays?.toString() ?? '',
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(labelText: 'Repeat every N days'),
+                    onChanged: (v) {
+                      final n = int.tryParse(v);
+                      if (n != null) {
+                        _apply((d) => _editFields(d, (x) => x.copyWith(intervalDays: n)),
+                            'interval_days', 'every $n days');
+                      }
+                    },
+                  ),
+                ],
+                const SizedBox(height: 12),
+                Row(children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: () => _pickDate(true),
+                      icon: const Icon(Icons.calendar_month_outlined),
+                      label: Text(f.startDate == null
+                          ? 'Start date (as reported)'
+                          : 'From ${f.startDate}'),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: f.ongoingExplicit == true ? null : () => _pickDate(false),
+                      icon: const Icon(Icons.event_outlined),
+                      label: Text(f.ongoingExplicit == true
+                          ? 'Ongoing'
+                          : f.endDate == null
+                              ? 'End date'
+                              : 'To ${f.endDate}'),
+                    ),
+                  ),
+                ]),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Reported as ongoing (no end date)'),
+                  value: f.ongoingExplicit == true,
+                  onChanged: (v) => _apply(
+                      (d) => _editFields(d, (x) => x.copyWith(ongoingExplicit: v ? true : null, endDate: v ? null : x.endDate)),
+                      'ongoing_explicit', v ? 'ongoing' : ''),
+                ),
+              ]),
+            ),
+          ),
+          const SectionTitle('Read-back (from reviewed fields)'),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: renderReadBack(f, locale)
+                    .map((l) => Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 3),
+                          child: Text(l, style: const TextStyle(fontSize: 16)),
+                        ))
+                    .toList(),
+              ),
+            ),
+          ),
+          if (!c.canConfirm && c.pendingBlockers.isNotEmpty) ...[
+            const SectionTitle('Still needed before saving'),
+            Card(
+              color: AppTokens.amber.withValues(alpha: 0.10),
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: c.pendingBlockers
+                      .map((b) => Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 3),
+                            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                              const Icon(Icons.error_outline, size: 18, color: AppTokens.amber),
+                              const SizedBox(width: 8),
+                              Expanded(child: Text(blockerText(b, locale))),
+                            ]),
+                          ))
+                      .toList(),
+                ),
+              ),
+            ),
+          ],
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+            child: FilledButton.icon(
+              onPressed: c.canConfirm
+                  ? () async {
+                      final ok = await c.confirmAndSave();
+                      if (!context.mounted) return;
+                      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                        content: Text(ok
+                            ? 'Saved privately. Offline reminders are set.'
+                            : 'Not saved yet — complete the items above.'),
+                      ));
+                      if (ok) Navigator.of(context).pop();
+                    }
+                  : null,
+              icon: const Icon(Icons.lock_outline),
+              label: Text(c.canConfirm
+                  ? 'Confirm & save exactly as shown'
+                  : 'Confirm (disabled until complete)'),
+            ),
+          ),
+          const Padding(
+            padding: EdgeInsets.fromLTRB(20, 10, 20, 0),
+            child: Text(
+              'Confirmation records what you reported — it is not medical verification. '
+              'Editing any dose field afterwards requires a fresh review.',
+              style: TextStyle(fontSize: 13),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SlotCard extends StatefulWidget {
+  const _SlotCard({
+    required this.slot,
+    required this.onChanged,
+    required this.onPickTime,
+  });
+  final AdministrationSlot slot;
+  final void Function(AdministrationSlot, String field, String excerpt) onChanged;
+  final VoidCallback onPickTime;
+  @override
+  State<_SlotCard> createState() => _SlotCardState();
+}
+
+class _SlotCardState extends State<_SlotCard> {
+  late final TextEditingController _qty;
+  late final TextEditingController _unit;
+  late final TextEditingController _route;
+
+  @override
+  void initState() {
+    super.initState();
+    _qty = TextEditingController(text: widget.slot.doseQuantity ?? '');
+    _unit = TextEditingController(text: widget.slot.doseUnit ?? '');
+    _route = TextEditingController(text: widget.slot.route ?? '');
+  }
+
+  @override
+  void didUpdateWidget(_SlotCard old) {
+    super.didUpdateWidget(old);
+    if (old.slot.doseQuantity != widget.slot.doseQuantity) {
+      _qty.text = widget.slot.doseQuantity ?? '';
+    }
+    if (old.slot.doseUnit != widget.slot.doseUnit) {
+      _unit.text = widget.slot.doseUnit ?? '';
+    }
+    if (old.slot.route != widget.slot.route) {
+      _route.text = widget.slot.route ?? '';
+    }
+  }
+
+  String get _base => 'administrations.${widget.slot.slotRef}';
+
+  @override
+  Widget build(BuildContext context) {
+    final slot = widget.slot;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            const Icon(Icons.schedule_rounded, color: AppTokens.emerald),
+            const SizedBox(width: 8),
+            Text('Dose ${slot.slotRef.replaceAll('slot', '')}',
+                style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+          ]),
+          const SizedBox(height: 12),
+          Row(children: [
+            Expanded(
+              child: TextField(
+                controller: _qty,
+                decoration: const InputDecoration(labelText: 'How much? (e.g. 1, 1/2)'),
+                onChanged: (v) => widget.onChanged(
+                    slot.copyWith(doseQuantity: v.trim()), '$_base.dose_quantity', v.trim()),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: TextField(
+                controller: _unit,
+                decoration: const InputDecoration(labelText: 'Unit (tablet, ml…)'),
+                onChanged: (v) => widget.onChanged(
+                    slot.copyWith(doseUnit: v.trim()), '$_base.dose_unit', v.trim()),
+              ),
+            ),
+          ]),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _route,
+            decoration: const InputDecoration(
+                labelText: 'How taken? (oral, injection, topical…)',
+                prefixIcon: Icon(Icons.route_outlined)),
+            onChanged: (v) => widget.onChanged(
+                slot.copyWith(route: v.trim()), '$_base.route', v.trim()),
+          ),
+          const SizedBox(height: 12),
+          DropdownButtonFormField<MealRelation>(
+            initialValue: slot.mealRelation == MealRelation.unknown
+                ? null
+                : slot.mealRelation,
+            hint: const Text('Food timing (only if reported)'),
+            items: const [
+              DropdownMenuItem(value: MealRelation.before, child: Text('Before food')),
+              DropdownMenuItem(value: MealRelation.after, child: Text('After food')),
+              DropdownMenuItem(value: MealRelation.withFood, child: Text('With food')),
+              DropdownMenuItem(value: MealRelation.explicitNone, child: Text('No food instruction reported')),
+            ],
+            onChanged: (v) {
+              if (v == null) return;
+              widget.onChanged(slot.copyWith(mealRelation: v),
+                  '$_base.meal_relation', mealToJson(v));
+            },
+          ),
+          const SizedBox(height: 12),
+          OutlinedButton.icon(
+            onPressed: widget.onPickTime,
+            icon: const Icon(Icons.alarm_outlined),
+            label: Text(slot.alertLocalTime == null
+                ? 'Choose alert time'
+                : 'Alert at ${slot.alertLocalTime}'),
+          ),
+        ]),
+      ),
+    );
+  }
+}

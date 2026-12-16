@@ -1,121 +1,239 @@
-import 'package:flutter/material.dart';
+/// Aushadhi AI — MOCK_LOCAL build entry point.
+/// Key material lives in OS secure storage; vault bytes on disk are
+/// AES-256-GCM ciphertext. No network is used in this milestone.
+library;
 
-void main() {
-  runApp(const MyApp());
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:path_provider/path_provider.dart';
+
+import 'app_controller.dart';
+import 'data/repository.dart';
+import 'data/vault.dart';
+import 'domain/mock_ai_provider.dart';
+import 'features/chat_screen.dart';
+import 'features/design.dart';
+import 'features/medicines_screen.dart';
+import 'features/onboarding_screen.dart';
+import 'features/routine_screen.dart';
+import 'features/settings_screen.dart';
+import 'platform/alarm_scheduler.dart';
+
+class _FileByteStore implements ByteStore {
+  _FileByteStore(this._file);
+  final File _file;
+  @override
+  Future<List<int>?> read() async =>
+      await _file.exists() ? _file.readAsBytes() : null;
+  @override
+  Future<void> write(List<int> bytes) async {
+    final tmp = File('${_file.path}.tmp');
+    await tmp.writeAsBytes(bytes, flush: true);
+    await tmp.rename(_file.path);
+  }
 }
 
-class MyApp extends StatelessWidget {
-  const MyApp({super.key});
+Future<AppController> _buildController() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  final docs = await getApplicationDocumentsDirectory();
+  final evidenceDir = Directory('${docs.path}/evidence_enc');
+  await evidenceDir.create(recursive: true);
+  final vaultFile = File('${docs.path}/aushadhi_vault.enc');
 
-  // This widget is the root of your application.
+  var tz = '';
+  try {
+    tz = await const MethodChannel('com.aushadhi/alarms')
+            .invokeMethod<String>('getTimeZoneId') ??
+        '';
+  } catch (_) {}
+
+  const secure = FlutterSecureStorage();
+  const keyName = 'aushadhi_vault_key_v1';
+  String? stored;
+  try {
+    stored = await secure.read(key: keyName);
+  } catch (_) {
+    stored = null;
+  }
+  List<int> keyBytes;
+  if (stored == null || stored.isEmpty) {
+    keyBytes = generateKeyBytes();
+    await secure.write(key: keyName, value: base64Encode(keyBytes));
+  } else {
+    keyBytes = base64Decode(stored);
+  }
+
+  final vault = Vault(keyBytes, _FileByteStore(vaultFile));
+  final controller = AppController(
+    repo: VaultRepository(vault),
+    vault: vault,
+    ai: const MockAiProvider(),
+    alarms: MethodChannelAlarmScheduler(),
+    timeZoneId: tz,
+    writeEvidence: (id, bytes) async {
+      final encrypted = await vault.encryptMedia(bytes);
+      final f = File('${evidenceDir.path}/$id.enc');
+      await f.writeAsBytes(encrypted, flush: true);
+      return '$id.enc';
+    },
+    readEvidence: (fileName) async {
+      final f = File('${evidenceDir.path}/$fileName');
+      return await f.exists() ? f.readAsBytes() : null;
+    },
+  );
+  await controller.init();
+  return controller;
+}
+
+void main() async {
+  runApp(const _Boot());
+}
+
+class _Boot extends StatefulWidget {
+  const _Boot();
+  @override
+  State<_Boot> createState() => _BootState();
+}
+
+class _BootState extends State<_Boot> {
+  late final Future<AppController> _future = _buildController();
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'Flutter Demo',
-      theme: ThemeData(
-        // This is the theme of your application.
-        //
-        // TRY THIS: Try running your application with "flutter run". You'll see
-        // the application has a purple toolbar. Then, without quitting the app,
-        // try changing the seedColor in the colorScheme below to Colors.green
-        // and then invoke "hot reload" (save your changes or press the "hot
-        // reload" button in a Flutter-supported IDE, or press "r" if you used
-        // the command line to start the app).
-        //
-        // Notice that the counter didn't reset back to zero; the application
-        // state is not lost during the reload. To reset the state, use hot
-        // restart instead.
-        //
-        // This works for code too, not just values: Most code changes can be
-        // tested with just a hot reload.
-        colorScheme: .fromSeed(seedColor: Colors.deepPurple),
-      ),
-      home: const MyHomePage(title: 'Flutter Demo Home Page'),
+    return FutureBuilder<AppController>(
+      future: _future,
+      builder: (context, snap) {
+        if (snap.hasError) {
+          return MaterialApp(
+            home: Scaffold(
+              body: Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Text(
+                      'Could not open encrypted local storage. Nothing was changed.\n${snap.error}'),
+                ),
+              ),
+            ),
+          );
+        }
+        if (!snap.hasData) {
+          return const MaterialApp(
+            home: Scaffold(
+              body: Center(
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  CircularProgressIndicator(color: AppTokens.emerald),
+                  SizedBox(height: 16),
+                  Text('Opening your private medication memory…'),
+                ]),
+              ),
+            ),
+          );
+        }
+        return AushadhiApp(controller: snap.data!);
+      },
     );
   }
 }
 
-class MyHomePage extends StatefulWidget {
-  const MyHomePage({super.key, required this.title});
-
-  // This widget is the home page of your application. It is stateful, meaning
-  // that it has a State object (defined below) that contains fields that affect
-  // how it looks.
-
-  // This class is the configuration for the state. It holds the values (in this
-  // case the title) provided by the parent (in this case the App widget) and
-  // used by the build method of the State. Fields in a Widget subclass are
-  // always marked "final".
-
-  final String title;
+class AushadhiApp extends StatelessWidget {
+  const AushadhiApp({super.key, required this.controller});
+  final AppController controller;
 
   @override
-  State<MyHomePage> createState() => _MyHomePageState();
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: controller,
+      builder: (context, _) => MaterialApp(
+        title: 'Aushadhi AI',
+        debugShowCheckedModeBanner: false,
+        theme: buildTheme(Brightness.light,
+            highContrast: controller.highContrast),
+        darkTheme:
+            buildTheme(Brightness.dark, highContrast: controller.highContrast),
+        themeMode: ThemeMode.system,
+        builder: (context, child) {
+          final mq = MediaQuery.of(context);
+          return MediaQuery(
+            data: mq.copyWith(
+              textScaler: controller.largeText
+                  ? const TextScaler.linear(1.3)
+                  : mq.textScaler.clamp(minScaleFactor: 1.0, maxScaleFactor: 2.0),
+            ),
+            child: child ?? const SizedBox(),
+          );
+        },
+        home: controller.loading
+            ? const Scaffold(body: Center(child: CircularProgressIndicator()))
+            : !controller.onboardingDone
+                ? OnboardingScreen(controller: controller)
+                : _Shell(controller: controller),
+      ),
+    );
+  }
 }
 
-class _MyHomePageState extends State<MyHomePage> {
-  int _counter = 0;
+class _Shell extends StatefulWidget {
+  const _Shell({required this.controller});
+  final AppController controller;
+  @override
+  State<_Shell> createState() => _ShellState();
+}
 
-  void _incrementCounter() {
-    setState(() {
-      // This call to setState tells the Flutter framework that something has
-      // changed in this State, which causes it to rerun the build method below
-      // so that the display can reflect the updated values. If we changed
-      // _counter without calling setState(), then the build method would not be
-      // called again, and so nothing would appear to happen.
-      _counter++;
+class _ShellState extends State<_Shell> {
+  int _index = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      widget.controller.reconcile();
     });
   }
 
   @override
   Widget build(BuildContext context) {
-    // This method is rerun every time setState is called, for instance as done
-    // by the _incrementCounter method above.
-    //
-    // The Flutter framework has been optimized to make rerunning build methods
-    // fast, so that you can just rebuild anything that needs updating rather
-    // than having to individually change instances of widgets.
+    final c = widget.controller;
+    final screens = [
+      ChatScreen(controller: c),
+      MedicinesScreen(controller: c),
+      RoutineScreen(controller: c),
+      FamilySettingsScreen(controller: c),
+    ];
     return Scaffold(
-      appBar: AppBar(
-        // TRY THIS: Try changing the color here to a specific color (to
-        // Colors.amber, perhaps?) and trigger a hot reload to see the AppBar
-        // change color while the other colors stay the same.
-        backgroundColor: Theme.of(context).colorScheme.inversePrimary,
-        // Here we take the value from the MyHomePage object that was created by
-        // the App.build method, and use it to set our appbar title.
-        title: Text(widget.title),
-      ),
-      body: Center(
-        // Center is a layout widget. It takes a single child and positions it
-        // in the middle of the parent.
-        child: Column(
-          // Column is also a layout widget. It takes a list of children and
-          // arranges them vertically. By default, it sizes itself to fit its
-          // children horizontally, and tries to be as tall as its parent.
-          //
-          // Column has various properties to control how it sizes itself and
-          // how it positions its children. Here we use mainAxisAlignment to
-          // center the children vertically; the main axis here is the vertical
-          // axis because Columns are vertical (the cross axis would be
-          // horizontal).
-          //
-          // TRY THIS: Invoke "debug painting" (choose the "Toggle Debug Paint"
-          // action in the IDE, or press "p" in the console), to see the
-          // wireframe for each widget.
-          mainAxisAlignment: .center,
-          children: [
-            const Text('You have pushed the button this many times:'),
-            Text(
-              '$_counter',
-              style: Theme.of(context).textTheme.headlineMedium,
+      body: IndexedStack(index: _index, children: screens),
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: _index,
+        onDestinationSelected: (i) => setState(() => _index = i),
+        destinations: [
+          NavigationDestination(
+            icon: Badge(
+              isLabelVisible: c.pendingDraft != null,
+              label: const Text('•'),
+              child: const Icon(Icons.chat_bubble_outline_rounded),
             ),
-          ],
-        ),
-      ),
-      floatingActionButton: FloatingActionButton(
-        onPressed: _incrementCounter,
-        tooltip: 'Increment',
-        child: const Icon(Icons.add),
+            label: 'Chat',
+          ),
+          const NavigationDestination(
+            icon: Icon(Icons.medication_outlined),
+            label: 'Medicines',
+          ),
+          NavigationDestination(
+            icon: Badge(
+              isLabelVisible: c.todaysOccurrences
+                  .any((o) => o['intake'] == null),
+              label: const Text('•'),
+              child: const Icon(Icons.today_outlined),
+            ),
+            label: 'Routine',
+          ),
+          const NavigationDestination(
+            icon: Icon(Icons.family_restroom_outlined),
+            label: 'Family',
+          ),
+        ],
       ),
     );
   }

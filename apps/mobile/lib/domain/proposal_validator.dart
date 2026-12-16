@@ -86,7 +86,7 @@ bool hasDuplicateJsonKeys(String raw) {
     } else if (c == '"') {
       parseString();
     } else {
-      while (i < raw.length && ',}] \t\n\r'.indexOf(raw[i]) < 0) {
+      while (i < raw.length && !',}] \t\n\r'.contains(raw[i])) {
         i++;
       }
     }
