@@ -46,6 +46,8 @@ dependencies:
   crypto: ^3.0.8
   sherpa_onnx: ^2.0.4
   piper_phonemize: ^1.6.1
+  archive: ^4.7.1
+  http: ^1.7.0
 
 dev_dependencies:
   flutter_test:
