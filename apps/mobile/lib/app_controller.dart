@@ -428,7 +428,14 @@ class AppController extends ChangeNotifier {
           'clarify');
       return;
     }
-    pendingDraft = proposal.drafts.first;
+    // Conversational merge: a short answer to a clarification question
+    // completes the existing draft instead of replacing it (§5).
+    final previous = pendingDraft;
+    var draft = proposal.drafts.first;
+    if (previous != null) {
+      draft = _mergeDrafts(previous, draft, text, evidenceId);
+    }
+    pendingDraft = draft;
     final known = evidence.map((e) => e['id'].toString()).toSet()
       ..add(evidenceId);
     final result = evaluateDraft(pendingDraft!, knownEvidenceIds: known);
@@ -441,13 +448,207 @@ class AppController extends ChangeNotifier {
           'Here’s what I understood — please review carefully:\n${lines.join('\n')}',
           'review');
     } else {
-      final first = pendingBlockers.isNotEmpty
-          ? blockerText(pendingBlockers.first, locale)
-          : clarificationFor('medicine', locale);
+      // Ask exactly one missing question at a time, in plain words.
+      final question = pendingBlockers.isEmpty
+          ? clarificationFor('medicine', locale)
+          : questionForBlocker(pendingBlockers.first, locale);
       await _appendAssistant(
-          '$first\nThis is kept as a draft. I won’t set a medication reminder until it’s complete.',
+          '$question\nJust reply in your own words — or tap “I don’t know”. '
+          'This stays as a draft until we have it complete; no reminder is set yet.',
           'clarify');
     }
+  }
+
+  /// Merge a follow-up extraction into the previous draft: new non-empty
+  /// values win, provenance unions by field, then short-answer hints
+  /// (times, food, route, dose, days, dates) fill remaining gaps.
+  ProposalDraft _mergeDrafts(
+      ProposalDraft prev, ProposalDraft next, String answerText, String evidenceId) {
+    final pf = prev.fields;
+    final nf = next.fields;
+    final fields = DraftFields(
+      medicineLabel: nf.medicineLabel ?? pf.medicineLabel,
+      printedStrength: nf.printedStrength ?? pf.printedStrength,
+      doseQuantity: nf.doseQuantity ?? pf.doseQuantity,
+      doseUnit: nf.doseUnit ?? pf.doseUnit,
+      route: nf.route ?? pf.route,
+      frequency: nf.frequency ?? pf.frequency,
+      weekdays: nf.weekdays ?? pf.weekdays,
+      intervalDays: nf.intervalDays ?? pf.intervalDays,
+      mealRelation: nf.mealRelation != MealRelation.unknown
+          ? nf.mealRelation
+          : pf.mealRelation,
+      meal: nf.meal ?? pf.meal,
+      durationReported: nf.durationReported ?? pf.durationReported,
+      startDate: nf.startDate ?? pf.startDate,
+      endDate: nf.endDate ?? pf.endDate,
+      ongoingExplicit: nf.ongoingExplicit ?? pf.ongoingExplicit,
+      alertPreference: nf.alertPreference ?? pf.alertPreference,
+      recurrence:
+          nf.recurrence != RecurrenceKind.unknown ? nf.recurrence : pf.recurrence,
+      administrations: nf.administrations.isNotEmpty
+          ? nf.administrations
+          : pf.administrations,
+    );
+    final provByField = <String, FieldProvenance>{
+      for (final p in prev.provenance) p.field: p,
+      for (final p in next.provenance) p.field: p,
+    };
+    var merged = ProposalDraft(
+      fields: fields,
+      provenance: provByField.values.toList(),
+      identityStatus:
+          next.identityStatus != 'unknown' ? next.identityStatus : prev.identityStatus,
+      missingFields: const [],
+      conflicts: {...prev.conflicts, ...next.conflicts}.toList(),
+    );
+    merged = _applyAnswerHints(answerText, merged, evidenceId);
+    return merged;
+  }
+
+  ProposalDraft _applyAnswerHints(
+      String answerText, ProposalDraft draft, String evidenceId) {
+    final lower = answerText.toLowerCase();
+    var fields = draft.fields;
+    var prov = [...draft.provenance];
+    void setProv(String field, String excerpt) {
+      prov = prov.where((p) => p.field != field).toList();
+      prov.add(FieldProvenance(
+        field: field,
+        evidenceId: evidenceId,
+        sourceKind: 'patient_correction',
+        excerpt: excerpt,
+        certainty: 'clear',
+      ));
+    }
+
+    var slots = [...fields.administrations];
+    void updateSlot(int i, AdministrationSlot s, String suffix, String excerpt) {
+      if (i < 0 || i >= slots.length) return;
+      slots[i] = s;
+      setProv('administrations.${slots[i].slotRef}.$suffix', excerpt);
+    }
+
+    // Reminder times fill slots missing one, in order.
+    final times = RegExp(r'\b([01]\d|2[0-3]):([0-5]\d)\b').allMatches(lower).toList();
+    var slotIdx = 0;
+    for (final m in times) {
+      while (slotIdx < slots.length && slots[slotIdx].alertLocalTime != null) {
+        slotIdx++;
+      }
+      if (slotIdx >= slots.length) break;
+      final hhmm = '${m.group(1)}:${m.group(2)}';
+      updateSlot(slotIdx, slots[slotIdx].copyWith(alertLocalTime: hhmm),
+          'alert_local_time', hhmm);
+      slotIdx++;
+    }
+    // Food relation.
+    MealRelation? meal;
+    if (RegExp(r'before\s+(food|meal|breakfast|lunch|dinner|खाने से पहले)').hasMatch(lower)) {
+      meal = MealRelation.before;
+    } else if (RegExp(r'after\s+(food|meal|breakfast|lunch|dinner|खाने के बाद)').hasMatch(lower)) {
+      meal = MealRelation.after;
+    } else if (RegExp(r'with\s+(food|meal)|खाने के साथ').hasMatch(lower)) {
+      meal = MealRelation.withFood;
+    } else if (RegExp(r'no\s+(food|meal)|bina khane|बिना खाना').hasMatch(lower)) {
+      meal = MealRelation.explicitNone;
+    }
+    if (meal != null) {
+      for (var i = 0; i < slots.length; i++) {
+        if (slots[i].mealRelation == MealRelation.unknown) {
+          updateSlot(i, slots[i].copyWith(mealRelation: meal), 'meal_relation',
+              mealToJson(meal));
+        }
+      }
+    }
+    // Route.
+    String? route;
+    if (RegExp(r'by\s+mouth|oral|मुँह|मुंह').hasMatch(lower)) {
+      route = 'oral';
+    } else if (RegExp(r'injection').hasMatch(lower)) {
+      route = 'injection';
+    } else if (RegExp(r'topical|on the skin|त्वचा').hasMatch(lower)) {
+      route = 'topical';
+    }
+    if (route != null) {
+      for (var i = 0; i < slots.length; i++) {
+        if ((slots[i].route ?? '').isEmpty) {
+          updateSlot(i, slots[i].copyWith(route: route), 'route', route);
+        }
+      }
+    }
+    // Dose quantity + unit for slots missing either.
+    final doseM = RegExp(r'(\d+(?:\.\d+)?|half|one|two|1/2)\s*(tablets?|capsules?|ml|drops?)\b',
+            caseSensitive: false)
+        .firstMatch(answerText);
+    if (doseM != null) {
+      for (var i = 0; i < slots.length; i++) {
+        if ((slots[i].doseQuantity ?? '').isEmpty ||
+            (slots[i].doseUnit ?? '').isEmpty) {
+          final qty = doseM.group(1)!.toLowerCase() == 'half' ? '1/2' : doseM.group(1);
+          final unitRaw = doseM.group(2)!.toLowerCase();
+          final unit = unitRaw.startsWith('tablet')
+              ? 'tablet'
+              : unitRaw.startsWith('capsule')
+                  ? 'capsule'
+                  : unitRaw;
+          updateSlot(
+              i,
+              slots[i].copyWith(doseQuantity: qty, doseUnit: unit),
+              'dose_quantity',
+              doseM.group(0)!);
+          setProv('administrations.${slots[i].slotRef}.dose_unit', doseM.group(0)!);
+          break;
+        }
+      }
+    }
+    fields = fields.copyWith(administrations: slots);
+    // Weekdays / recurrence / dates from explicit words only.
+    const dayMap = {
+      'monday': 'MO', 'tuesday': 'TU', 'wednesday': 'WE', 'thursday': 'TH',
+      'friday': 'FR', 'saturday': 'SA', 'sunday': 'SU',
+    };
+    final foundDays = dayMap.entries
+        .where((e) => RegExp(r'\b' + e.key + r'\b').hasMatch(lower))
+        .map((e) => e.value)
+        .toList();
+    if (foundDays.isNotEmpty) {
+      fields = fields.copyWith(
+          weekdays: foundDays, recurrence: RecurrenceKind.weekdays);
+      setProv('weekdays', foundDays.join(','));
+      setProv('recurrence_kind', 'weekdays');
+    } else if (RegExp(r'every\s+day|daily|रोज़|रोज').hasMatch(lower) &&
+        fields.recurrence == RecurrenceKind.unknown) {
+      fields = fields.copyWith(recurrence: RecurrenceKind.daily);
+      setProv('recurrence_kind', 'daily');
+    }
+    final everyN = RegExp(r'every\s+(\d+)\s+days?').firstMatch(lower);
+    if (everyN != null) {
+      fields = fields.copyWith(
+          intervalDays: int.parse(everyN.group(1)!),
+          recurrence: RecurrenceKind.everyNdays);
+      setProv('interval_days', everyN.group(0)!);
+    }
+    final dates = RegExp(r'\b(\d{4}-\d{2}-\d{2})\b').allMatches(answerText).toList();
+    if (dates.isNotEmpty && fields.startDate == null) {
+      fields = fields.copyWith(startDate: dates.first.group(1));
+      setProv('start_date', dates.first.group(1)!);
+    }
+    if (dates.length > 1 && fields.endDate == null) {
+      fields = fields.copyWith(endDate: dates[1].group(1));
+      setProv('end_date', dates[1].group(1)!);
+    }
+    if (RegExp(r'\bongoing\b|जारी').hasMatch(lower)) {
+      fields = fields.copyWith(ongoingExplicit: true, endDate: null);
+      setProv('ongoing_explicit', 'ongoing');
+    }
+    return ProposalDraft(
+      fields: fields,
+      provenance: prov,
+      identityStatus: draft.identityStatus,
+      missingFields: draft.missingFields,
+      conflicts: draft.conflicts,
+    );
   }
 
   /// A clarification answer arrives as a new text message that amends the
@@ -877,6 +1078,43 @@ class AppController extends ChangeNotifier {
     await _refreshViews();
     notifyListeners();
     return true;
+  }
+
+  /// Called on every app resume: refreshes permission state from the OS
+  /// and, when exact alarms are allowed, re-registers future alarms so a
+  /// permission granted in Android Settings takes effect immediately.
+  Future<void> onResume() async {
+    await reconcile();
+    if (exactAlarmAllowed) {
+      await reregisterFutureAlarms();
+    }
+  }
+
+  Future<void> reregisterFutureAlarms() async {
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    var changed = false;
+    for (final occ in occurrences) {
+      if (occ['intake'] != null) continue;
+      final epoch = (occ['epoch_millis'] as num?)?.toInt();
+      final code = (occ['request_code'] as num?)?.toInt();
+      if (epoch == null || code == null || epoch <= nowMs) continue;
+      final medName = medications
+          .firstWhere((m) => m['id'] == occ['medication_id'],
+              orElse: () => {'name': 'Medicine'})['name']
+          .toString();
+      final ok = await alarms.schedule(AlarmSpec(
+        requestCode: code,
+        occurrenceKey: occ['occurrence_key'].toString(),
+        epochMillis: epoch,
+        title: medName,
+        body: 'Reminder from your saved instructions. Open Aushadhi AI to log.',
+      ));
+      if (ok) changed = true;
+    }
+    if (changed) {
+      await _refreshViews();
+      notifyListeners();
+    }
   }
 
   /// Drain notification actions queued by the native side.

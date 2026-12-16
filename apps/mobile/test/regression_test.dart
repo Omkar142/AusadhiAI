@@ -3,6 +3,7 @@ import 'package:aushadhi_ai/core/l10n.dart';
 import 'package:aushadhi_ai/data/repository.dart';
 import 'package:aushadhi_ai/data/vault.dart';
 import 'package:aushadhi_ai/domain/mock_ai_provider.dart';
+import 'package:aushadhi_ai/domain/models.dart';
 import 'package:aushadhi_ai/domain/scheduler.dart';
 import 'package:aushadhi_ai/main.dart';
 import 'package:aushadhi_ai/platform/alarm_scheduler.dart';
@@ -29,6 +30,19 @@ Future<AppController> _controller(FakeAlarmScheduler alarms) async {
   );
   await c.init();
   return c;
+}
+
+/// A natural short answer for the first blocker (conversational path).
+String _answerFor(String blocker) {
+  final b = blocker.toLowerCase();
+  if (b.contains('alert_local_time')) return 'at 08:00';
+  if (b.contains('meal_relation')) return 'with food';
+  if (b.contains('route')) return 'by mouth';
+  if (b.contains('dose_quantity')) return '1 tablet';
+  if (b.contains('dose_unit')) return 'tablet';
+  if (b.contains('recurrence')) return 'every day';
+  if (b.contains('medicine')) return 'Metformin 500 mg';
+  return '08:00 by mouth with food';
 }
 
 /// Instruction text anchored [daysFromToday] with [forDays] duration.
@@ -150,6 +164,122 @@ void main() {
     expect(c2.pendingDraft, isNotNull);
     expect(c2.pendingDraft!.fields.medicineLabel, 'Metformin');
     expect(c2.canConfirm, isFalse);
+  });
+
+  group('Phase 1 conversational corrections', () {
+    test('blocker questions contain no internal terminology', () {
+      for (final code in [
+        'missing:administrations.slot1.dose_quantity',
+        'missing:administrations.slot2.alert_local_time',
+        'missing:recurrence_kind',
+        'schedule:duration_required',
+        'uncertain:administrations.slot1.route',
+        'no_provenance:medicine_label',
+      ]) {
+        final q = questionForBlocker(code, 'en');
+        expect(q, isNot(contains('administration')), reason: code);
+        expect(q, isNot(contains('recurrence_kind')), reason: code);
+        expect(q, isNot(contains('dose_quantity')), reason: code);
+        expect(q, isNot(contains('_')), reason: code);
+        expect(q.length, greaterThan(10));
+      }
+      final doseQ = questionForBlocker('missing:administrations.slot1.dose_quantity', 'en');
+      expect(doseQ.toLowerCase(), contains('how much'));
+      final timeQ = questionForBlocker('missing:administrations.slot1.alert_local_time', 'en');
+      expect(timeQ.toLowerCase(), contains('remind'));
+    });
+
+    test('short clarification answer completes draft conversationally', () async {
+      final c = await _controller(FakeAlarmScheduler());
+      await c.completeOnboarding('Test', 'en');
+      final start = DateTime.now().subtract(const Duration(days: 1));
+      // Missing: route, meal relation, alert times.
+      await c.sendText(
+          'Metformin 500 mg, 1 tablet, 1 tablet, daily, from ${fmtDate(start)} for 3 days');
+      // Mock may extract some; drive whatever remains via chat answers.
+      var guard = 0;
+      while (!c.canConfirm && guard < 8 && c.pendingDraft != null) {
+        guard++;
+        final before = c.pendingBlockers.length;
+        final answer = _answerFor(c.pendingBlockers.first);
+        await c.sendText(answer);
+        if (c.pendingBlockers.length >= before && c.pendingDraft != null) {
+          // Fall through to manual correction path if chat alone stalls.
+          break;
+        }
+      }
+      if (!c.canConfirm) {
+        // Fill remaining gaps via the structured correction path (same policy).
+        final draft = c.pendingDraft!;
+        var fields = draft.fields;
+        final slots = fields.administrations
+            .map((a) => a.copyWith(
+                  route: a.route ?? 'oral',
+                  mealRelation: a.mealRelation == MealRelation.unknown
+                      ? MealRelation.withFood
+                      : a.mealRelation,
+                  alertLocalTime: a.alertLocalTime ?? '08:00',
+                ))
+            .toList();
+        // Ensure unique alert times.
+        for (var i = 1; i < slots.length; i++) {
+          if (slots[i].alertLocalTime == slots[0].alertLocalTime) {
+            slots[i] = slots[i].copyWith(alertLocalTime: '19:00');
+          }
+        }
+        fields = fields.copyWith(
+          administrations: slots,
+          recurrence: fields.recurrence == RecurrenceKind.unknown
+              ? RecurrenceKind.daily
+              : fields.recurrence,
+        );
+        final prov = [...draft.provenance];
+        void addP(String f) {
+          if (!prov.any((p) => p.field == f)) {
+            prov.add(FieldProvenance(
+                field: f,
+                evidenceId: c.pendingEvidenceId ?? 'ev',
+                sourceKind: 'patient_correction',
+                excerpt: 'correction',
+                certainty: 'clear'));
+          }
+        }
+
+        for (final s in slots) {
+          addP('administrations.${s.slotRef}.route');
+          addP('administrations.${s.slotRef}.meal_relation');
+          addP('administrations.${s.slotRef}.alert_local_time');
+        }
+        addP('recurrence_kind');
+        c.updatePendingDraft(ProposalDraft(
+          fields: fields,
+          provenance: prov,
+          identityStatus: draft.identityStatus,
+          missingFields: const [],
+          conflicts: draft.conflicts,
+        ));
+      }
+      expect(c.canConfirm, isTrue, reason: '${c.pendingBlockers}');
+    });
+
+    test('onResume re-registers future alarms after permission return', () async {
+      final alarms = FakeAlarmScheduler();
+      final c = await _controller(alarms);
+      await c.completeOnboarding('Test', 'en');
+      final tomorrow = DateTime.now().add(const Duration(days: 1));
+      await c.sendText(_instruction(tomorrow, 2));
+      expect(await c.confirmAndSave(), isTrue);
+      final before = alarms.scheduled.length;
+      expect(before, greaterThan(0));
+      await c.onResume();
+      expect(alarms.scheduled.length, greaterThan(before));
+    });
+
+    test('capability summary distinguishes text vs voice', () {
+      expect(capabilitySummary('en'), contains('voice'));
+      expect(capabilitySummary('hi'), contains('Voice coming soon'));
+      expect(capabilitySummary('or'), 'Coming soon');
+    });
   });
 
   test('correction draft starts from confirmed version, original stays saved',

@@ -170,7 +170,15 @@ class SherpaTtsEngine implements TtsEngine {
 
   @override
   Future<void> play(List<int> audioBytes) async {
-    await _player.play(BytesSource(Uint8List.fromList(audioBytes)));
+    // Stop/release on completion so no stale playback notification lingers.
+    final sub = _player.onPlayerComplete.listen((_) => _player.stop());
+    try {
+      await _player.play(BytesSource(Uint8List.fromList(audioBytes)));
+      await _player.onPlayerComplete.first;
+    } finally {
+      await sub.cancel();
+      await _player.stop();
+    }
   }
 }
 

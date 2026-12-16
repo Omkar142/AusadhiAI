@@ -675,6 +675,7 @@ class _VoiceBubbleState extends State<_VoiceBubble> {
       if (mounted) setState(() => _dur = d);
     });
     _doneSub = _player.onPlayerComplete.listen((_) {
+      _player.stop(); // dismiss playback notification promptly
       if (mounted) {
         setState(() {
           _playing = false;

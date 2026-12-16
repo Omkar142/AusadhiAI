@@ -125,7 +125,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                       value: l,
                       title: Text(languageName(l),
                           style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
-                      subtitle: Text(languageStatus(l)),
+                      subtitle: Text(capabilitySummary(l)),
                     ),
                   const Divider(height: 1, indent: 16, endIndent: 16),
                   for (final l in ['or', 'mr', 'ta', 'bn'])
@@ -134,7 +134,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                       title: Text(languageName(l),
                           style: const TextStyle(
                               fontWeight: FontWeight.w600, color: AppTokens.inkSoft)),
-                      subtitle: Text(languageStatus(l)),
+                      subtitle: Text(capabilitySummary(l)),
 
                     ),
                 ]),

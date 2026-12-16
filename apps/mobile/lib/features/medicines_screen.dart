@@ -29,6 +29,32 @@ class _MedicinesScreenState extends State<MedicinesScreen> {
 
   AppController get c => widget.controller;
 
+  /// Captured photo for the pending draft, shown without claiming the
+  /// medicine was identified from it.
+  Widget _draftLeading(AppController c) {
+    final evId = c.pendingEvidenceId;
+    final photoEv = c.evidence.lastWhere(
+        (e) => e['kind'] == 'photo' && e['id'] == evId,
+        orElse: () => {});
+    if (photoEv.isEmpty) {
+      return const Icon(Icons.drafts_outlined, color: AppTokens.amber);
+    }
+    return FutureBuilder<List<int>?>(
+      future: c.loadEvidenceBytes(photoEv['id'].toString()),
+      builder: (context, snap) {
+        final bytes = snap.data;
+        if (bytes == null) {
+          return const Icon(Icons.photo_outlined, color: AppTokens.amber);
+        }
+        return ClipRRect(
+          borderRadius: BorderRadius.circular(10),
+          child: Image.memory(Uint8List.fromList(bytes),
+              width: 48, height: 48, fit: BoxFit.cover),
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final meds = c.medications.where((m) {
@@ -86,7 +112,7 @@ class _MedicinesScreenState extends State<MedicinesScreen> {
             Card(
               color: AppTokens.amber.withValues(alpha: 0.10),
               child: ListTile(
-                leading: const Icon(Icons.drafts_outlined, color: AppTokens.amber),
+                leading: _draftLeading(c),
                 title: Text(c.pendingDraft!.fields.medicineLabel ?? 'Unnamed draft',
                     style: const TextStyle(fontWeight: FontWeight.w700)),
                 subtitle: const Text(

@@ -67,36 +67,121 @@ List<String> renderReadBack(DraftFields f, String locale) {
   return lines;
 }
 
-String blockerText(String code, String locale) {
-  final en = switch (code.split(':').first) {
-    'missing' => 'Still needed: ${code.substring(code.indexOf(':') + 1).replaceAll('_', ' ')}',
-    'uncertain' => 'Uncertain value — please confirm clearly: ${code.substring(code.indexOf(':') + 1)}',
-    'no_provenance' => 'No source found for: ${code.substring(code.indexOf(':') + 1)}',
-    'unknown_evidence' => 'Source evidence is missing or changed. Please add it again.',
-    'conflict_present' => 'Two sources disagree. Please clarify which instruction you were given.',
-    'duplicate_alert_time' => 'Two doses share the same alert time. Choose different alert times.',
-    'schedule' => 'Schedule is incomplete: ${code.substring(code.indexOf(':') + 1).replaceAll('_', ' ')}',
-    _ => 'Please review: ${code.replaceAll('_', ' ')}',
+/// Plain-language question for any field path or blocker code.
+/// Raw internal names (administrations, dose_quantity, recurrence_kind…)
+/// are mapped here in one place so no patient screen can leak them.
+String questionForField(String field) {
+  final f = field
+      .replaceAll(RegExp(r'^administrations\.[A-Za-z0-9_-]+\.'), '')
+      .replaceAll(RegExp(r'^administrations$'), 'dose');
+  return switch (f) {
+    'medicine_label' || 'medicine' || 'identity_unknown' =>
+      'What is the medicine called? (or send a photo of the strip)',
+    'dose_quantity' => 'How much should you take each time?',
+    'dose_unit' => 'Is that a tablet, a capsule, or ml?',
+    'dose' => 'How much should you take, and when?',
+    'route' => 'How do you take it — by mouth, by injection, or on the skin?',
+    'alert_local_time' => 'What time should we remind you?',
+    'meal_relation' =>
+      'Did they say anything about food — before, after, or with food?',
+    'recurrence_kind' =>
+      'How often do you take it — every day, on certain days, or just once?',
+    'weekdays' => 'Which days of the week?',
+    'interval_days' => 'Every how many days?',
+    'start_date' => 'When did you start, or will you start, taking it?',
+    'end_date' || 'ongoing_explicit' =>
+      'When should it stop — or is it ongoing with no end date?',
+    'frequency' => 'How often did they say to take it?',
+    'conflict_present' =>
+      'Two instructions seem to disagree. Which one did the pharmacist give you?',
+    'unknown_evidence' =>
+      'I lost the source for that detail — please tell me again, or add the photo.',
+    _ => 'Could you confirm that part again, in your own words?',
   };
-  final hi = switch (code.split(':').first) {
-    'missing' => 'अभी आवश्यक है: ${code.substring(code.indexOf(':') + 1)}',
-    'uncertain' => 'मान स्पष्ट नहीं है — कृपया स्पष्ट पुष्टि करें: ${code.substring(code.indexOf(':') + 1)}',
-    'no_provenance' => 'इसका स्रोत नहीं मिला: ${code.substring(code.indexOf(':') + 1)}',
-    'unknown_evidence' => 'स्रोत साक्ष्य उपलब्ध नहीं है। कृपया फिर जोड़ें।',
-    'conflict_present' => 'दो स्रोतों में असहमति है। कृपया स्पष्ट करें आपको कौन सा निर्देश मिला था।',
-    'duplicate_alert_time' => 'दो खुराकों का अलर्ट समय एक ही है। अलग समय चुनें।',
-    'schedule' => 'कार्यक्रम अधूरा है: ${code.substring(code.indexOf(':') + 1)}',
-    _ => 'कृपया समीक्षा करें: $code',
-  };
-  return locale == 'hi' ? hi : en;
 }
 
-String clarificationFor(String field, String locale) {
-  final label = field.replaceAll('administrations.', 'dose: ').replaceAll('_', ' ');
-  return _l(locale,
-      'I need one detail to save this safely: what was reported for “$label”? Tap “I don’t know” if unsure — I’ll keep a clarifying reminder instead of guessing.',
-      'इसे सुरक्षित रूप से सहेजने के लिए एक विवरण चाहिए: “$label” के बारे में क्या बताया गया था? यदि निश्चित नहीं हैं तो “मुझे नहीं पता” चुनें — मैं अनुमान नहीं लगाऊँगा।');
+String questionForBlocker(String code, String locale) {
+  final kind = code.split(':').first;
+  final rest = code.contains(':') ? code.substring(code.indexOf(':') + 1) : '';
+  final en = switch (kind) {
+    'missing' => questionForField(rest),
+    'uncertain' => 'Just to be sure — ${questionForField(rest)}',
+    'no_provenance' => questionForField(rest),
+    'unknown_evidence' => questionForField('unknown_evidence'),
+    'conflict_present' => questionForField('conflict_present'),
+    'duplicate_alert_time' =>
+      'Two doses have the same reminder time. What time should the second one be?',
+    'schedule' => switch (rest) {
+        'duration_required' =>
+          'When should it stop — or is it ongoing with no end date?',
+        'duration_conflict' =>
+          'Did they give an end date, or is it ongoing? Please tell me which.',
+        'weekdays_required' => 'Which days of the week?',
+        'interval_required' => 'Every how many days?',
+        'invalid_time' => 'What time should we remind you?',
+        'duplicate_time' =>
+          'Two doses would use the same reminder time. Choose a different time for one of them.',
+        'duplicate_slot' => 'Those doses look duplicated — are they morning and evening doses?',
+        'end_before_start' =>
+          'The end date is before the start date. Which dates did they give you?',
+        'once_date_conflict' =>
+          'You said one-time only, but gave a date range. Is it just one day?',
+        'unsupported' =>
+          'That pattern needs a few exact dates — tell me the specific days, or ask the pharmacist to confirm them.',
+        _ => 'Could you tell me the days and times again, in your own words?',
+      },
+    'identity_unknown' => questionForField('medicine_label'),
+    'identity_conflicting' =>
+      'The medicine name is unclear from that. What is it called?',
+    _ => 'Could you tell me that part again, in your own words?',
+  };
+  if (locale != 'hi') return en;
+  // Hindi: keep the same questions fully translated for the common fields.
+  final hi = switch (kind) {
+    'missing' || 'uncertain' || 'no_provenance' => switch (rest
+        .replaceAll(RegExp(r'^administrations\.[A-Za-z0-9_-]+\.'), '')) {
+        'medicine_label' => 'दवा का नाम क्या है? (या स्ट्रिप की फोटो भेजें)',
+        'dose_quantity' => 'हर बार कितना लेना है?',
+        'dose_unit' => 'वह गोली है, कैप्सूल है, या ml है?',
+        'route' => 'आप इसे कैसे लेते हैं — मुँह से, इंजेक्शन से, या त्वचा पर?',
+        'alert_local_time' => 'हम आपको किस समय याद दिलाएं?',
+        'meal_relation' =>
+          'क्या उन्होंने भोजन के बारे में कुछ कहा था — पहले, बाद में, या साथ में?',
+        'recurrence_kind' =>
+          'आप इसे कितनी बार लेते हैं — हर दिन, कुछ दिनों पर, या केवल एक बार?',
+        'weekdays' => 'सप्ताह के कौन से दिन?',
+        'interval_days' => 'कितने दिनों के बाद?',
+        'start_date' => 'आपने इसे कब शुरू किया, या कब शुरू करेंगे?',
+        'end_date' || 'ongoing_explicit' =>
+          'यह कब बंद होना चाहिए — या यह बिना अंतिम तिथि के जारी है?',
+        _ => 'क्या आप वह हिस्सा फिर से बता सकते हैं?',
+      },
+    'conflict_present' =>
+      'दो निर्देशों में असहमति लगती है। फार्मासिस्ट ने आपको कौन सा निर्देश दिया था?',
+    'duplicate_alert_time' =>
+      'दो खुराकों का रिमाइंडर समय एक ही है। दूसरी खुराक किस समय होनी चाहिए?',
+    _ => en,
+  };
+  return hi;
 }
+
+String blockerText(String code, String locale) =>
+    questionForBlocker(code, locale);
+
+String clarificationFor(String field, String locale) {
+  final q = questionForField(field);
+  return _l(locale,
+      '$q You can just reply in your own words — or tap “I don’t know” and I’ll keep a draft reminder instead of guessing.',
+      '$q आप अपने शब्दों में उत्तर दे सकते हैं — या “मुझे नहीं पता” चुनें, मैं अनुमान लगाने के बजाय ड्राफ्ट रिमाइंडर रखूँगा।');
+}
+
+/// Per-capability language summary shown to patients (§1: distinguish text
+/// availability from voice availability).
+String capabilitySummary(String code) => switch (code) {
+      'en' => 'Text and voice available',
+      'hi' => 'Text available · Voice coming soon',
+      _ => 'Coming soon',
+    };
 
 String urgentText(String locale) => _l(locale,
     'If this is an emergency or possible overdose, contact local emergency services or poison control now. I can’t diagnose or advise treatment.',

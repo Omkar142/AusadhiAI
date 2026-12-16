@@ -118,7 +118,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   leading: const Icon(Icons.language_rounded, color: AppTokens.emerald),
                   title: Text(languageName(l),
                       style: const TextStyle(fontWeight: FontWeight.w700)),
-                  subtitle: Text(languageStatus(l)),
+                  subtitle: Text(capabilitySummary(l)),
                   trailing: c.locale == l
                       ? const Icon(Icons.check_circle, color: AppTokens.emerald)
                       : null,
