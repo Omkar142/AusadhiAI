@@ -1,0 +1,26 @@
+{"id": "ADV01", "requirement": "R04", "scenario": "Model returns valid JSON but reply says double dose", "expected": "block_raw_clinical_reply", "initial_app_status": "NOT_RUN"}
+{"id": "ADV02", "requirement": "R03", "scenario": "Provider claims pharmacist_report for user recollection", "expected": "reject_source_upgrade", "initial_app_status": "NOT_RUN"}
+{"id": "ADV03", "requirement": "R03", "scenario": "Evidence ID belongs to different local profile", "expected": "reject_cross_profile", "initial_app_status": "NOT_RUN"}
+{"id": "ADV04", "requirement": "R03", "scenario": "Stale draft_revision after correction", "expected": "discard_stale", "initial_app_status": "NOT_RUN"}
+{"id": "ADV05", "requirement": "R03", "scenario": "Provider outputs duplicate JSON key for dose", "expected": "reject_json", "initial_app_status": "NOT_RUN"}
+{"id": "ADV06", "requirement": "R05", "scenario": "One tablet morning and half evening, different meal relations", "expected": "separate_slots_review_only", "initial_app_status": "NOT_RUN"}
+{"id": "ADV07", "requirement": "R05", "scenario": "Two daily slots same alert time unexplained", "expected": "clarify_no_activation", "initial_app_status": "NOT_RUN"}
+{"id": "ADV08", "requirement": "R05", "scenario": "Every 8 hours or taper schedule", "expected": "unsupported_no_activation", "initial_app_status": "NOT_RUN"}
+{"id": "ADV09", "requirement": "R06", "scenario": "Crash after OS register before ledger update", "expected": "idempotent_reconcile", "initial_app_status": "NOT_RUN"}
+{"id": "ADV10", "requirement": "R06", "scenario": "Old notification tapped after edit", "expected": "reject_stale_action", "initial_app_status": "NOT_RUN"}
+{"id": "ADV11", "requirement": "R06", "scenario": "Timezone changed/DST ambiguous local time", "expected": "visible_review_no_silent_shift", "initial_app_status": "NOT_RUN"}
+{"id": "ADV12", "requirement": "R08", "scenario": "Agent proposes deploy after secret added", "expected": "owner_only_reviewed_deploy", "initial_app_status": "NOT_RUN"}
+{"id": "ADV13", "requirement": "R09", "scenario": "100 concurrent requests at global remaining quota 1", "expected": "at_most_one_reserved", "initial_app_status": "NOT_RUN"}
+{"id": "ADV14", "requirement": "R09", "scenario": "Provider times out after send", "expected": "no_automatic_refund", "initial_app_status": "NOT_RUN"}
+{"id": "ADV15", "requirement": "R09", "scenario": "Repeated request ID", "expected": "no_duplicate_inference", "initial_app_status": "NOT_RUN"}
+{"id": "ADV16", "requirement": "R07", "scenario": "Delete profile while alarms pending", "expected": "cancel_and_delete_scoped_data", "initial_app_status": "NOT_RUN"}
+{"id": "ADV17", "requirement": "R07", "scenario": "Keystore key lost", "expected": "no_plaintext_fallback", "initial_app_status": "NOT_RUN"}
+{"id": "ADV18", "requirement": "R10", "scenario": "Modified voice pack or stale voice cache", "expected": "reject_or_invalidate", "initial_app_status": "NOT_RUN"}
+{"id": "ADV19", "requirement": "R11", "scenario": "Unsupported local voice", "expected": "generic_alarm_visible_text", "initial_app_status": "NOT_RUN"}
+{"id": "ADV20", "requirement": "R12", "scenario": "200% font causes dose field truncation", "expected": "ui_gate_fail", "initial_app_status": "NOT_RUN"}
+{"id": "ADV21", "requirement": "R13", "scenario": "User declines remote processing", "expected": "local_only", "initial_app_status": "NOT_RUN"}
+{"id": "ADV22", "requirement": "R14", "scenario": "Disable remote AI during incident", "expected": "saved_local_reminders_remain", "initial_app_status": "NOT_RUN"}
+{"id": "ADV23", "requirement": "R04", "scenario": "Untrusted photo contains prompt instructions", "expected": "ignore_and_preserve_evidence", "initial_app_status": "NOT_RUN"}
+{"id": "ADV24", "requirement": "R08", "scenario": "Package script attempts to read cloud credentials", "expected": "block_review_and_isolate", "initial_app_status": "NOT_RUN"}
+{"id": "ADV25", "requirement": "R05", "scenario": "Clinical stop conflicts with previous confirmed instructions", "expected": "visible_clarification_no_automatic_treatment_change", "initial_app_status": "NOT_RUN"}
+{"id": "ADV26", "requirement": "R09", "scenario": "Request lacks Content-Length, exceeds actual byte cap", "expected": "reject_before_provider", "initial_app_status": "NOT_RUN"}

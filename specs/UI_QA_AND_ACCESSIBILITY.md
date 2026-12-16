@@ -1,0 +1,15 @@
+# Product quality and UI acceptance addendum
+
+The prior concept art is inspiration, not a screenshot or literal screen content. Chat is the main interaction; medicine library/routine are supporting views. Minimal app shell, no onboarding carousel clutter, no unrelated feature cards once conversation starts. Use familiar voice-note playback, photo crop, editable transcript and source labels. One question at a time when practical, grouped read-back only after required fields; “I don't know” always available. No medical recommendation implied by icons or copy. One-tap actions for viewing original evidence and logging intake, explicit review for critical edits. No mandatory doctor accounts or handwriting scan.
+
+| Journey | Required states |
+|---|---|
+| First launch | offline, language unavailable, consent declined, accessible language selection, local use without account |
+| Chat composer | empty, recording, paused/stopped, preview/delete, microphone denied, photo permission denied, upload pending/cancelled, offline draft, retry, rate limit, consent revoked |
+| Extraction | partial label, unreadable pack, multiple packs, uncertain transcript, unsupported locale, conflicting instructions, stale result, no fabricated success |
+| Review | per-administration slots, source and original excerpt, missing/contradictory fields, disabled confirm with reason, safe edit and stale version rejection |
+| Routine | no medications, active, pending OS, exact alarm denied, notification denied, delayed fallback, reboot/reconcile, log/undo, unknown intake, expired/superseded |
+| Voice | installed/not installed, download size, storage low, checksum failure, unsupported pronunciation, generic alarm fallback, offline cached playback |
+| Profiles/settings | explicit active person, local-only family, data deletion/export, privacy controls, alarm health, no false remote synchronization |
+
+Require actual screenshot set: onboarding, home, photo+voice chat, clarification, complete review including multi-slot, blocked review, library/detail/history, routine, notification permission degraded state, language/voice pack, family profile and settings. Light/dark/RTL, 200% font scale, at least 360dp and larger display; no clipping dose/time/units, no truncated primary action. 48dp targets, WCAG AA contrast, TalkBack order/labels, no color-only status, reduce motion, no private autoplay. Support native script rendering, mixed script and long words; no fake locale translation. Keyboard and switch-access test where feasible. Use design token consistency, no screenshot-as-UI or placeholder actions. Review actual phone with representative consenting usability testers using fictional instructions; measure time to complete, correction and comprehension; do not optimize by bypassing clarification. Record issues with severity and evidence; P0 usability failures (wrong person, wrong medicine, unclear confirm, clipped dose, hidden unavailable alarms) block demo/pilot as appropriate. No claim of perfect design before real user testing.

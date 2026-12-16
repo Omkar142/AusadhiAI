@@ -1,0 +1,19 @@
+{
+  "mode": "mock_local",
+  "real_data_enabled": false,
+  "provider_enabled": false,
+  "provider": "gemini",
+  "model_id": "SELECT_VALIDATED_CURRENT_MODEL",
+  "api_base_url": "https://YOUR_PRIVATE_STAGING_WORKER.example.invalid",
+  "max_requests_per_device_day": 20,
+  "max_requests_global_day": 80,
+  "max_request_bytes": 10485760,
+  "max_audio_seconds": 60,
+  "raw_logging": false,
+  "telemetry_enabled": false,
+  "local_tts_only": true,
+  "schema_version": "1.1",
+  "max_global_budget_units_day": null,
+  "max_in_flight_per_device": 1,
+  "owner_reviewed_deployment_required": true
+}

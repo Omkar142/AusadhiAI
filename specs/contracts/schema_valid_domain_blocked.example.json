@@ -1,0 +1,64 @@
+{
+  "schema_version": "1.1",
+  "draft_revision": 1,
+  "evidence_snapshot_id": "synthetic-snapshot",
+  "intent": "capture",
+  "detected_locale": "en",
+  "reply": "Draft only.",
+  "drafts": [
+    {
+      "fields": {
+        "medicine_label": "TEST-A",
+        "printed_strength": "10 mg",
+        "dose_quantity": null,
+        "dose_unit": null,
+        "route": null,
+        "frequency": null,
+        "weekdays": null,
+        "interval_days": null,
+        "meal_relation": null,
+        "meal": null,
+        "duration_reported": null,
+        "start_date": "2027-01-04",
+        "end_date": "2027-01-10",
+        "ongoing_explicit": false,
+        "alert_preference": null,
+        "recurrence_kind": "daily",
+        "administrations": [
+          {
+            "slot_ref": "am",
+            "dose_quantity": "1",
+            "dose_unit": "tablet",
+            "route": "oral",
+            "reported_timing": "after breakfast",
+            "meal_relation": "after",
+            "meal": "breakfast",
+            "alert_local_time": "08:30",
+            "evidence_ids": [
+              "synthetic-01"
+            ]
+          },
+          {
+            "slot_ref": "pm",
+            "dose_quantity": "1/2",
+            "dose_unit": "tablet",
+            "route": "oral",
+            "reported_timing": "before dinner",
+            "meal_relation": "before",
+            "meal": "dinner",
+            "alert_local_time": "18:00",
+            "evidence_ids": [
+              "synthetic-01"
+            ]
+          }
+        ]
+      },
+      "provenance": [],
+      "identity_status": "readable_label",
+      "missing_fields": [],
+      "conflicts": []
+    }
+  ],
+  "clarifications": [],
+  "flags": []
+}
