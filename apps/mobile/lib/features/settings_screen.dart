@@ -128,11 +128,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 leading: const Icon(Icons.language_rounded, color: AppTokens.inkSoft),
                 title: Text(languageName('or')),
                 subtitle: Text(languageStatus('or')),
-                trailing: const Text('Coming soon',
-                    style: TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w700,
-                        color: AppTokens.inkSoft)),
+
               ),
               const ListTile(
                 dense: true,

@@ -135,11 +135,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                           style: const TextStyle(
                               fontWeight: FontWeight.w600, color: AppTokens.inkSoft)),
                       subtitle: Text(languageStatus(l)),
-                      trailing: const Text('Coming soon',
-                          style: TextStyle(
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w700,
-                              color: AppTokens.inkSoft)),
+
                     ),
                 ]),
               ),

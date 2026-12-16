@@ -12,10 +12,10 @@ owner real-device checklist items remain NOT_RUN (see RELEASE_REPORT).
 | `python specs/evaluation/check_reference.py` | PASS — 16 finite-calendar reference vectors (package oracle, not app tests) |
 | Spec checksum audit (39 entries in SHA256SUMS.txt) | PASS — 0 mismatches |
 | `flutter analyze` | PASS — No issues found |
-| `flutter test` (domain_test + app_test) | PASS — 10/10 (scheduler vectors 16/16 in Dart, domain-blocked example rejected, duplicate-key scan, mock complete→confirm / incomplete→blocked, urgent→no draft, vault round-trip hides plaintext + media encrypt/decrypt, full flow onboarding→confirm→10 occurrences→alarms accepted→intake taken/undo, incomplete cannot confirm, onboarding widget renders) |
+| `flutter test` (domain + app + regression) | PASS — 20/20 (scheduler vectors 16/16, domain-blocked rejected, duplicate-key scan, mock flows, vault crypto, full confirm flow with future-only alarm count, §8 regressions: doseSummary completeness, native language labels, 12h/friendly dates, future/duplicate logging guards, past-only history, correction draft, draft persistence across restart, WAV encoder header, onboarding widget) |
 | `flutter build apk --debug` | PASS after fixing permission_handler 13.x→11.4.0 (SDK 37 requirement vs SDK 35/36 toolchain) |
 | `flutter build apk --release` | PASS — 50.8 MB, debug-signed test artifact |
-| Emulator install + drive (adb taps/uiautomator) | PASS — onboarding → sample instruction → mock read-back → review (confirm enabled) → confirm → Medicines card → Routine today list; `dumpsys alarm` shows 9 pending alarms for `com.aushadhi.aushadhi_ai`; release APK has no INTERNET permission |
+| Emulator install + drive (adb taps/uiautomator) | PASS — onboarding (sticky Continue, unified languages) → chat welcome → sample → confirmation card → Listen (sherpa synth 3.1 s, 355k samples) → save → library/detail/routine/family/settings; `dumpsys alarm` 9 pending alarms; release APK has no INTERNET permission. Screen recording: `docs/evidence/screen-recording-v3.mp4` |
 | Secret-pattern grep over `apps/mobile/lib` | PASS — only cryptography API identifiers, no credentials |
 
 Build failures found and fixed in-cycle: cryptography 2.9 API mismatches,

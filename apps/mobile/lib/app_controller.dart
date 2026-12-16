@@ -161,7 +161,7 @@ class AppController extends ChangeNotifier {
     await repo.transact((d) async {
       (d['profiles'] as List).add({
         'id': pid,
-        'name': name.trim().isEmpty ? 'Main profile' : name.trim(),
+        'name': name.trim(), // empty = unnamed; UI labels it "Main profile"
         'created_at': DateTime.now().toUtc().toIso8601String(),
       });
       final s = Map<String, dynamic>.from((d['settings'] as Map?) ?? {});

@@ -14,7 +14,7 @@ pass is never counted as an app pass.
 | R07 encrypted local storage, deletion | `data/vault.dart`, `repository.dart`, settings delete | vault round-trip test; delete flow code | A7 | PASS (local crypto); independent review NOT_RUN |
 | R08 founder-only secrets/deploy | no secrets in repo; owner gates documented | secret-pattern grep (CI) | A5/A7 | NOT_RUN (no live deploy attempted) |
 | R09 auth/abuse/atomic budget | gateway deferred to gated cycle (interfaces ready) | — | A5/A7 | NOT_RUN |
-| R10 local voice packs + safe fallback | `platform/tts_engine.dart`, registry verify, fallback UI copy | registry unit logic; no pack benchmarked | A6 | NOT_RUN (see TTS_EVALUATION) |
+| R10 local voice packs + safe fallback | `platform/sherpa_tts.dart` (sherpa-onnx+piper_phonemize), `platform/tts_engine.dart` registry | emulator synth logged (ready 3.6 s, synth 3.1 s/355k samples); WAV unit test | A6 | PARTIAL (en only; hi license-blocked) |
 | R11 global language architecture | `core/l10n.dart`, `LANGUAGE_MATRIX.md` | en/hi templates exercised in tests/UI | A6/A8 | PARTIAL (en/hi); others unsupported |
 | R12 accessibility + premium UI | `features/design.dart`, screens state matrix | widget test + screenshots + TalkBack manual pending | A1 | PASS (emulator visual QA); device TalkBack NOT_RUN |
 | R13 consent + explicit mode, no real data in dev | onboarding mock banner; network locked off | synthetic fixtures only | A7/A8 | PASS (mock tier) |

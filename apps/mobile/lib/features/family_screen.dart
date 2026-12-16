@@ -75,19 +75,24 @@ class FamilyScreen extends StatelessWidget {
                     title: Row(children: [
                       CircleAvatar(
                         backgroundColor: AppTokens.mint,
-                        child: Text(
-                            ((p['name'] ?? 'P').toString().isEmpty
-                                ? 'P'
-                                : (p['name'] ?? 'P').toString()[0].toUpperCase()),
-                            style: const TextStyle(
-                                color: AppTokens.emeraldDeep, fontWeight: FontWeight.w900)),
+                        child: ((p['name'] ?? '').toString().trim().isEmpty)
+                            ? const Icon(Icons.person_outline,
+                                color: AppTokens.emeraldDeep)
+                            : Text(
+                                (p['name'] ?? '').toString().trim()[0].toUpperCase(),
+                                style: const TextStyle(
+                                    color: AppTokens.emeraldDeep,
+                                    fontWeight: FontWeight.w900)),
                       ),
                       const SizedBox(width: 12),
                       Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text((p['name'] ?? 'Profile').toString(),
+                            Text(
+                                ((p['name'] ?? '').toString().trim().isEmpty
+                                    ? 'Main profile'
+                                    : (p['name'] ?? '').toString()),
                                 style: const TextStyle(
                                     fontWeight: FontWeight.w800, fontSize: 16.5)),
                             Text(

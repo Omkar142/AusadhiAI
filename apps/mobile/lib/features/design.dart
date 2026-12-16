@@ -7,6 +7,7 @@ library;
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 class AppTokens {
   static const emerald = Color(0xFF0E7A5C);
@@ -57,6 +58,9 @@ ThemeData buildTheme(Brightness brightness, {bool highContrast = false}) {
       foregroundColor: inkColor,
       elevation: 0,
       scrolledUnderElevation: 0,
+      systemOverlayStyle: dark
+          ? SystemUiOverlayStyle.light
+          : SystemUiOverlayStyle.dark,
       centerTitle: false,
       titleTextStyle: TextStyle(
           fontSize: 21, fontWeight: FontWeight.w800, color: inkColor, letterSpacing: -0.3),
