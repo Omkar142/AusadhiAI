@@ -179,10 +179,13 @@ class _ChatScreenState extends State<ChatScreen> {
   Widget build(BuildContext context) {
     final locale = c.locale;
     final msgs = c.messages;
-    final profileName = c.profiles
+    final rawName = c.profiles
         .firstWhere((p) => p['id'] == c.activeProfileId,
-            orElse: () => {'name': 'Me'})['name']
-        .toString();
+            orElse: () => {'name': ''})['name']
+        .toString()
+        .trim();
+    final profileName =
+        (rawName.isEmpty || rawName == 'Me' || rawName == 'मुझे') ? '' : rawName;
     return Scaffold(
       appBar: AppBar(
         title: Row(children: [
@@ -190,7 +193,7 @@ class _ChatScreenState extends State<ChatScreen> {
           const SizedBox(width: 10),
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text('$_greeting${profileName.isEmpty ? '' : ', $profileName'}',
+              Text(profileName.isEmpty ? _greeting : '$_greeting, $profileName',
                   style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
                   overflow: TextOverflow.ellipsis),
               const Text('Your medicine companion',
@@ -265,6 +268,12 @@ class _ChatScreenState extends State<ChatScreen> {
               label: const Text('Cancel'),
             ),
           ),
+        if (c.pendingDraft != null && !_recording)
+          const Padding(
+            padding: EdgeInsets.only(bottom: 2),
+            child: Text('Check the medicine above — or type a correction.',
+                style: TextStyle(fontSize: 12.5, color: AppTokens.inkSoft)),
+          ),
         _Composer(
           controller: _input,
           recording: _recording,
@@ -296,9 +305,7 @@ class _Welcome extends StatelessWidget {
   Widget build(BuildContext context) => ListView(
         padding: const EdgeInsets.fromLTRB(22, 26, 22, 16),
         children: [
-          Text(greeting,
-              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: AppTokens.emerald)),
-          const SizedBox(height: 6),
+
           const Text('What did the doctor or pharmacist tell you\nto take?',
               style: TextStyle(fontSize: 25, fontWeight: FontWeight.w900, height: 1.2, letterSpacing: -0.3)),
           const SizedBox(height: 10),
@@ -355,8 +362,7 @@ class _Welcome extends StatelessWidget {
               SizedBox(width: 10),
               Expanded(
                 child: Text(
-                  'Demo build: the assistant here is simulated on-device to show the experience. '
-                  'Nothing you add is sent anywhere.',
+                  'Demo version: the assistant runs on this phone only. Nothing you add is uploaded.',
                   style: TextStyle(fontSize: 13.5, height: 1.4),
                 ),
               ),
@@ -550,10 +556,11 @@ class _ConfirmCard extends StatelessWidget {
                       fontSize: 11.5, fontWeight: FontWeight.w800, color: AppTokens.emeraldDeep, letterSpacing: 0.6)),
             ),
             const Spacer(),
-            IconButton(
-              tooltip: 'Listen',
+            TextButton.icon(
               onPressed: onListen,
               icon: const Icon(Icons.volume_up_outlined, color: AppTokens.emerald),
+              label: const Text('Listen'),
+              style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
             ),
           ]),
           const SizedBox(height: 8),
@@ -582,7 +589,10 @@ class _ConfirmCard extends StatelessWidget {
                 ),
               ]),
             ),
-          Text(recurrenceText(f, locale),
+          Text(
+              f.ongoingExplicit == true
+                  ? '${recurrenceText(f, locale)} • ongoing'
+                  : '${recurrenceText(f, locale)} • ${friendlyDate(f.startDate)} to ${friendlyDate(f.endDate)}',
               style: const TextStyle(color: AppTokens.inkSoft, fontSize: 14.5)),
           const SizedBox(height: 14),
           Row(children: [
@@ -598,7 +608,7 @@ class _ConfirmCard extends StatelessWidget {
               child: OutlinedButton.icon(
                 onPressed: onReview,
                 icon: const Icon(Icons.edit_outlined),
-                label: const Text('Correct'),
+                label: const Text('Change something'),
               ),
             ),
           ]),

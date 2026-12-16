@@ -26,6 +26,16 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     final c = widget.controller;
     final hi = _locale == 'hi';
     return Scaffold(
+      bottomNavigationBar: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 8, 20, 14),
+          child: FilledButton.icon(
+            onPressed: () => c.completeOnboarding(_name.text, _locale),
+            icon: const Icon(Icons.arrow_forward_rounded),
+            label: Text(hi ? 'शुरू करें — साइन-अप नहीं चाहिए' : 'Continue'),
+          ),
+        ),
+      ),
       body: SafeArea(
         child: ListView(
           padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
@@ -69,19 +79,19 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
             _Feature(
                 icon: Icons.photo_camera_outlined,
                 title: hi ? 'तस्वीर लें' : 'Snap the strip',
-                body: hi ? 'दवा की फोटो सहेजें — कोई अनुमान नहीं।' : 'Keep the photo exactly as yours. No guessing, ever.'),
+                body: hi ? 'आपकी फोटो, सबूत के रूप में सहेजी जाती है।' : 'Your photo stays as proof.'),
             _Feature(
                 icon: Icons.mic_none_rounded,
                 title: hi ? 'बोलकर बताएं' : 'Just say it',
-                body: hi ? 'वॉयस नोट भेजें, जैसे WhatsApp पर।' : 'Send a voice note, just like WhatsApp.'),
+                body: hi ? 'वॉयस नोट भेजें, जैसे WhatsApp पर।' : 'Send a voice note, like WhatsApp.'),
             _Feature(
                 icon: Icons.alarm_outlined,
-                title: hi ? 'समय पर याद' : 'Reminders that work offline',
-                body: hi ? 'इंटरनेट के बिना भी अलार्म बजते हैं।' : 'Offline alarms on this device — no internet needed.'),
+                title: hi ? 'समय पर याद' : 'Reminders without internet',
+                body: hi ? 'इंटरनेट के बिना भी अलार्म बजते हैं।' : 'Reminders ring even without internet.'),
             _Feature(
                 icon: Icons.lock_outline_rounded,
                 title: hi ? 'पूरी तरह निजी' : 'Private by design',
-                body: hi ? 'सब कुछ एन्क्रिप्टेड, केवल इस फ़ोन पर।' : 'Encrypted on this phone only. No account needed.'),
+                body: hi ? 'सब कुछ एन्क्रिप्टेड, केवल इस फ़ोन पर।' : 'Encrypted on this phone. No account.'),
             Card(
               margin: EdgeInsets.zero,
               child: Padding(
@@ -116,29 +126,29 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                       title: Text(languageName(l),
                           style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
                       subtitle: Text(languageStatus(l)),
-                      secondary: const Icon(Icons.language_rounded, color: AppTokens.emerald),
+                    ),
+                  const Divider(height: 1, indent: 16, endIndent: 16),
+                  for (final l in ['or', 'mr', 'ta', 'bn'])
+                    ListTile(
+                      dense: true,
+                      title: Text(languageName(l),
+                          style: const TextStyle(
+                              fontWeight: FontWeight.w600, color: AppTokens.inkSoft)),
+                      subtitle: Text(languageStatus(l)),
+                      trailing: const Text('Coming soon',
+                          style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700,
+                              color: AppTokens.inkSoft)),
                     ),
                 ]),
               ),
             ),
-            for (final l in ['or', 'mr', 'ta', 'bn'])
-              ListTile(
-                leading: const Icon(Icons.language_rounded, size: 22, color: AppTokens.inkSoft),
-                title: Text(languageName(l), style: const TextStyle(fontWeight: FontWeight.w600)),
-                subtitle: Text(languageStatus(l)),
-                trailing: const Chip(label: Text('Not yet available', style: TextStyle(fontSize: 11))),
-              ),
-            const SizedBox(height: 18),
-            FilledButton.icon(
-              onPressed: () => c.completeOnboarding(_name.text, _locale),
-              icon: const Icon(Icons.arrow_forward_rounded),
-              label: Text(hi ? 'शुरू करें — साइन-अप नहीं चाहिए' : 'Get started — no sign-up'),
-            ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 14),
             const Text(
-              'Demo AI stays on this device and never invents a dose. Missing details stay as questions.',
+              'We will show you what we understood and ask you to check it before saving.',
               textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 13, color: AppTokens.inkSoft),
+              style: TextStyle(fontSize: 13.5, color: AppTokens.inkSoft, height: 1.4),
             ),
           ],
         ),

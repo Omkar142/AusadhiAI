@@ -116,6 +116,18 @@ ThemeData buildTheme(Brightness brightness, {bool highContrast = false}) {
       contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
       hintStyle: TextStyle(color: AppTokens.inkSoft.withValues(alpha: 0.75)),
     ),
+    switchTheme: SwitchThemeData(
+      thumbColor: WidgetStateProperty.resolveWith((states) =>
+          states.contains(WidgetState.selected)
+              ? Colors.white
+              : AppTokens.inkSoft),
+      trackColor: WidgetStateProperty.resolveWith((states) =>
+          states.contains(WidgetState.selected)
+              ? AppTokens.emerald
+              : AppTokens.inkSoft.withValues(alpha: 0.35)),
+      trackOutlineColor: WidgetStateProperty.all(
+          AppTokens.inkSoft.withValues(alpha: 0.45)),
+    ),
     snackBarTheme: SnackBarThemeData(
       behavior: SnackBarBehavior.floating,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
@@ -141,19 +153,7 @@ class BrandMark extends StatelessWidget {
                 offset: const Offset(0, 8)),
           ],
         ),
-        child: Stack(alignment: Alignment.center, children: [
-          const Icon(Icons.medication_rounded, color: Colors.white, size: 30),
-          Positioned(
-            right: size * 0.14,
-            top: size * 0.14,
-            child: Container(
-              width: size * 0.16,
-              height: size * 0.16,
-              decoration: const BoxDecoration(
-                  color: Color(0xFFFFC46B), shape: BoxShape.circle),
-            ),
-          ),
-        ]),
+        child: const Icon(Icons.medication_rounded, color: Colors.white, size: 30),
       );
 }
 
@@ -261,7 +261,7 @@ class MedFallbackArt extends StatelessWidget {
         Positioned(
           right: 6,
           top: 6,
-          child: Icon(Icons.pets_outlined,
+          child: Icon(Icons.eco_outlined,
               size: 12, color: AppTokens.emerald.withValues(alpha: 0.35)),
         ),
         Column(mainAxisSize: MainAxisSize.min, children: [

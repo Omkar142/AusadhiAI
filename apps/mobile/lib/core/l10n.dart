@@ -30,7 +30,7 @@ String mealText(MealRelation m, String locale) => switch (m) {
     };
 
 String recurrenceText(DraftFields f, String locale) => switch (f.recurrence) {
-      RecurrenceKind.daily => _l(locale, 'every day', 'हर दिन'),
+      RecurrenceKind.daily => _l(locale, 'Every day', 'हर दिन'),
       RecurrenceKind.weekdays => _l(
           locale,
           'on ${(f.weekdays ?? []).join(', ')}',
@@ -46,24 +46,23 @@ List<String> renderReadBack(DraftFields f, String locale) {
   final lines = <String>[];
   final name = f.medicineLabel ?? _l(locale, '(name not reported)', '(नाम नहीं बताया गया)');
   final strength = f.printedStrength;
-  lines.add(strength == null || strength.isEmpty
-      ? name
-      : '$name — ${_l(locale, 'printed strength', 'छपा हुआ सामर्थ्य')}: $strength');
+  lines.add(strength == null || strength.isEmpty ? name : '$name • $strength');
   for (final a in f.administrations) {
-    lines.add(_l(
-      locale,
-      '• ${a.doseQuantity ?? '?'} ${a.doseUnit ?? ''} (${a.route ?? '?'}) — '
-          '${mealText(a.mealRelation, locale)}; alert ${a.alertLocalTime ?? '--:--'}',
-      '• ${a.doseQuantity ?? '?'} ${a.doseUnit ?? ''} (${a.route ?? '?'}) — '
-          '${mealText(a.mealRelation, locale)}; अलर्ट ${a.alertLocalTime ?? '--:--'}',
-    ));
+    final head = [a.doseQuantity, a.doseUnit].whereType<String>().where((s) => s.isNotEmpty).join(' ');
+    final route = routeLabel(a.route, locale);
+    final meal = mealText(a.mealRelation, locale);
+    final bits = <String>[
+      if (head.isNotEmpty) head,
+      if (route.isNotEmpty) route,
+      if (a.mealRelation != MealRelation.unknown) meal,
+    ];
+    lines.add('• ${bits.join(', ')}${a.alertLocalTime != null ? ' — ${formatTime12h(a.alertLocalTime)}' : ''}');
   }
   lines.add('${_l(locale, 'Repeat', 'दोहराव')}: ${recurrenceText(f, locale)}');
   if (f.ongoingExplicit == true) {
     lines.add(_l(locale, 'Duration: reported as ongoing', 'अवधि: जारी रहने के रूप में बताई गई'));
   } else if (f.endDate != null) {
-    lines.add('${_l(locale, 'From', 'आरंभ')} ${f.startDate ?? ''} '
-        '${_l(locale, 'to', 'से')} ${f.endDate}');
+    lines.add('${_l(locale, 'From', 'आरंभ')} ${friendlyDate(f.startDate)} ${_l(locale, 'to', 'से')} ${friendlyDate(f.endDate)}');
   }
   return lines;
 }
@@ -108,8 +107,8 @@ String missedDoseText(String locale) => _l(locale,
     'केवल छपे हुए निर्देशों का पालन करें या अपने फार्मासिस्ट/चिकित्सक से पूछें। मैं अतिरिक्त खुराक लेने का सुझाव नहीं दूँगा।');
 
 String mockBanner(String locale) => _l(locale,
-    'MOCK MODE — simulated AI on this device. Nothing is sent anywhere.',
-    'मॉक मोड — इस डिवाइस पर अनुकरणित AI। कुछ भी कहीं नहीं भेजा जाता।');
+    'Demo version: the assistant is simulated on this phone. Nothing is sent anywhere.',
+    'डेमो संस्करण: सहायक इस फ़ोन पर अनुकरणित है। कुछ भी कहीं नहीं भेजा जाता।');
 
 /// Native-name + plain-language status for every framework locale.
 /// Never show raw BCP-47 codes like "or" as a language label (§8).
@@ -143,8 +142,38 @@ String languageName(String code) => switch (code) {
 String languageStatus(String code) => switch (code) {
       'en' => 'Available now',
       'hi' => 'Available now • उपलब्ध',
-      'or' => 'In testing — not yet available for medicines',
-      _ => 'Coming soon — not yet validated',
+      _ => 'Coming soon',
+    };
+
+/// Patient-friendly 12-hour time: '08:00' -> '8:00 AM', '19:00' -> '7:00 PM'.
+String formatTime12h(String? hhmm) {
+  if (hhmm == null) return '';
+  final parts = hhmm.split(':');
+  if (parts.length != 2) return hhmm;
+  final h = int.tryParse(parts[0]) ?? 0;
+  final m = parts[1];
+  final suffix = h < 12 ? 'AM' : 'PM';
+  final h12 = h % 12 == 0 ? 12 : h % 12;
+  return '$h12:$m $suffix';
+}
+
+/// Patient-friendly date: '2026-12-16' -> '16 Dec 2026'.
+String friendlyDate(String? iso) {
+  if (iso == null || iso.isEmpty) return '';
+  final d = DateTime.tryParse(iso);
+  if (d == null) return iso;
+  const months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  return '${d.day} ${months[d.month - 1]} ${d.year}';
+}
+
+/// Plain route words for patient dose lines.
+String routeLabel(String? route, String locale) => switch (route) {
+      'oral' => locale == 'hi' ? 'मुँह से लें' : 'by mouth',
+      'injection' => locale == 'hi' ? 'इंजेक्शन' : 'injection',
+      'topical' => locale == 'hi' ? 'त्वचा पर लगाएं' : 'on the skin',
+      null => '',
+      '' => '',
+      _ => route,
     };
 
 /// Patient-facing alarm/reminder label. Raw scheduler states
@@ -161,15 +190,16 @@ String alarmLabel(String? status) => switch (status) {
 /// Complete dose line — fixes truncated "1 tablet · with" (§4/§8).
 String doseSummary(String? qty, String? unit, String? route, String? mealJson,
     String locale) {
-  final parts = <String>[
-    [qty, unit].whereType<String>().where((s) => s.isNotEmpty).join(' '),
-    if (route != null && route.isNotEmpty)
-      locale == 'hi' ? 'मुँह से लें' : route,
-  ].where((s) => s.isNotEmpty).toList();
+  final head = [qty, unit].whereType<String>().where((s) => s.isNotEmpty).join(' ');
+  final r = routeLabel(route, locale);
   final meal = mealText(mealFromJson(mealJson), locale);
-  final head = parts.join(', ');
+  final parts = <String>[
+    if (head.isNotEmpty) head,
+    if (r.isNotEmpty) r,
+  ];
+  final headLine = parts.join(', ');
   if (mealJson == null || mealJson == 'explicit_none') {
-    return head.isEmpty ? meal : '$head • $meal';
+    return headLine.isEmpty ? meal : '$headLine • $meal';
   }
-  return head.isEmpty ? meal : '$head • $meal';
+  return headLine.isEmpty ? meal : '$headLine • $meal';
 }

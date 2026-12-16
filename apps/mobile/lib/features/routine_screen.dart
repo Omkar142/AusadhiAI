@@ -57,6 +57,9 @@ class _RoutineScreenState extends State<RoutineScreen> {
             .first;
     final groups = <String, List<Map<String, dynamic>>>{};
     for (final o in [...past, ...future]) {
+      if (next != null && o['occurrence_key'] == next['occurrence_key']) {
+        continue; // shown first as "Up next"
+      }
       final at = c.occurrenceInstant(o);
       if (at == null) continue;
       groups.putIfAbsent(_groupOf(at), () => []).add(o);
@@ -69,14 +72,7 @@ class _RoutineScreenState extends State<RoutineScreen> {
     return Scaffold(
       appBar: AppBar(
         title: const Text('Today’s routine'),
-        actions: [
-          IconButton(
-            tooltip: 'Refresh',
-            onPressed: c.reconcile,
-            icon: const Icon(Icons.refresh_rounded),
-          ),
-          const Padding(padding: EdgeInsets.only(right: 12), child: MockBadge()),
-        ],
+        actions: const [],
       ),
       body: ListView(
         padding: const EdgeInsets.only(bottom: 24),
@@ -92,7 +88,7 @@ class _RoutineScreenState extends State<RoutineScreen> {
                     ? 'Nothing scheduled today'
                     : next == null
                         ? 'All of today’s doses are behind you'
-                        : 'Next: ${_medName(next['medication_id'])} at ${next['alert_time']}',
+                        : 'Next: ${_medName(next['medication_id'])} at ${formatTime12h(next['alert_time']?.toString())}',
                 style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w900, letterSpacing: -0.3),
               ),
             ]),
@@ -131,9 +127,19 @@ class _RoutineScreenState extends State<RoutineScreen> {
                         style: TextStyle(color: Colors.white.withValues(alpha: 0.85)),
                       ),
                       if (next != null)
-                        Text('Coming up at ${next['alert_time']}',
+                        Text('Coming up at ${formatTime12h(next['alert_time']?.toString())}',
                             style: TextStyle(
                                 color: Colors.white.withValues(alpha: 0.75), fontSize: 13)),
+                      const SizedBox(height: 8),
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(4),
+                        child: LinearProgressIndicator(
+                          value: todayOcc.isEmpty ? 0 : takenCount / todayOcc.length,
+                          minHeight: 6,
+                          backgroundColor: Colors.white.withValues(alpha: 0.22),
+                          valueColor: const AlwaysStoppedAnimation(Color(0xFFFFC46B)),
+                        ),
+                      ),
                     ]),
                   ),
                 ]),
@@ -158,12 +164,16 @@ class _RoutineScreenState extends State<RoutineScreen> {
                 child: Text(
                   c.exactAlarmAllowed
                       ? 'Reminders will ring on time, even offline.'
-                      : 'Exact timing is off, so Android may delay a reminder. Allow exact alarms for on-time ringing.',
-                  style: const TextStyle(fontSize: 14),
+                      : 'Reminders may ring late. Tap Allow so dose reminders ring on time.',
+                  style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
                 ),
               ),
               if (!c.exactAlarmAllowed)
-                TextButton(onPressed: _openExactSettings, child: const Text('Allow')),
+                FilledButton(
+                  onPressed: _openExactSettings,
+                  style: FilledButton.styleFrom(minimumSize: const Size(64, 48)),
+                  child: const Text('Allow'),
+                ),
             ]),
           ),
           if (todayOcc.isEmpty)
@@ -176,9 +186,18 @@ class _RoutineScreenState extends State<RoutineScreen> {
                     textAlign: TextAlign.center, style: TextStyle(fontSize: 16)),
               ]),
             ),
+          if (next != null) ...[
+            const SectionHeader('Up next'),
+            _OccurrenceCard(
+              occ: next,
+              medName: _medName(next['medication_id']),
+              controller: c,
+              isPast: false,
+            ),
+          ],
           for (final g in ['Morning', 'Afternoon', 'Evening'])
             if (groups[g]?.isNotEmpty ?? false) ...[
-              SectionHeader('$g ${g == 'Morning' ? '· before noon' : g == 'Afternoon' ? '· 12–5 pm' : '· after 5 pm'}'),
+              SectionHeader(g),
               for (final o in groups[g]!) _OccurrenceCard(
                 occ: o,
                 medName: _medName(o['medication_id']),
@@ -290,9 +309,12 @@ class _OccurrenceCard extends StatelessWidget {
               ]),
             ),
             Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
-              Text(occ['alert_time']?.toString() ?? '',
+              Text(formatTime12h(occ['alert_time']?.toString()),
                   style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 16)),
-              Text(isPast ? 'Earlier today' : 'Upcoming',
+              Text(
+                  isPast
+                      ? 'Missed — was due ${formatTime12h(occ['alert_time']?.toString())}'
+                      : 'Upcoming',
                   style: TextStyle(
                       fontSize: 12,
                       color: isPast ? AppTokens.inkSoft : AppTokens.emerald,
@@ -302,10 +324,10 @@ class _OccurrenceCard extends StatelessWidget {
           const SizedBox(height: 10),
           if (logged == null)
             Wrap(spacing: 8, runSpacing: 8, children: [
-              FilledButton.icon(
+              OutlinedButton.icon(
                 onPressed: loggable ? () => c.logIntake(key, 'taken') : null,
                 icon: const Icon(Icons.check),
-                label: const Text('Taken'),
+                label: Text(isPast ? 'Taken now' : 'Taken'),
               ),
               OutlinedButton.icon(
                 onPressed: loggable ? () => c.logIntake(key, 'not_taken') : null,

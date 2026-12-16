@@ -77,7 +77,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     return Scaffold(
       appBar: AppBar(
         title: const Text('Settings'),
-        actions: const [Padding(padding: EdgeInsets.only(right: 12), child: MockBadge())],
+        actions: const [],
       ),
       body: ListView(
         padding: const EdgeInsets.only(bottom: 24),
@@ -93,9 +93,53 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
               SwitchListTile(
                 title: const Text('Larger text'),
-                subtitle: const Text('Your system text size (up to 200%) is always respected'),
+                subtitle: const Text('Makes text bigger in this app. Your phone’s own text size is always respected too.'),
                 value: c.largeText,
                 onChanged: c.setLargeText,
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text('Aa  Sample text',
+                      style: TextStyle(
+                          fontSize: c.largeText ? 30 : 19,
+                          fontWeight: FontWeight.w700,
+                          color: AppTokens.emeraldDeep)),
+                ),
+              ),
+            ]),
+          ),
+          const SectionTitle('Language'),
+          Card(
+            child: Column(children: [
+              for (final l in ['en', 'hi'])
+                ListTile(
+                  leading: const Icon(Icons.language_rounded, color: AppTokens.emerald),
+                  title: Text(languageName(l),
+                      style: const TextStyle(fontWeight: FontWeight.w700)),
+                  subtitle: Text(languageStatus(l)),
+                  trailing: c.locale == l
+                      ? const Icon(Icons.check_circle, color: AppTokens.emerald)
+                      : null,
+                  onTap: () => c.setLocale(l),
+                ),
+              ListTile(
+                leading: const Icon(Icons.language_rounded, color: AppTokens.inkSoft),
+                title: Text(languageName('or')),
+                subtitle: Text(languageStatus('or')),
+                trailing: const Text('Coming soon',
+                    style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                        color: AppTokens.inkSoft)),
+              ),
+              const ListTile(
+                dense: true,
+                title: Text('More languages are on the way',
+                    style: TextStyle(color: AppTokens.inkSoft)),
+                subtitle: Text(
+                    'Odia is being tested first, then other Indian languages. Each one is switched on only after native-speaker checking.'),
               ),
             ]),
           ),
@@ -113,11 +157,26 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 const SizedBox(height: 8),
                 Text(
                   c.tts.supports(c.locale)
-                      ? 'A validated voice pack is ready for ${languageName(c.locale)}.'
-                      : 'No voice pack is installed yet for ${languageName(c.locale)}. '
-                          'Reminders still show as text and ring normally, and your own voice notes can be replayed. '
-                          'No voice is ever sent to the cloud.',
+                      ? 'Voice is ready for ${languageName(c.locale)} — generated on this phone, no internet needed.'
+                      : 'Voice is not ready yet for ${languageName(c.locale)}. '
+                          'Reminders still show as text and ring normally, and your own voice notes can be replayed.',
                   style: const TextStyle(height: 1.45),
+                ),
+                const SizedBox(height: 10),
+                OutlinedButton.icon(
+                  onPressed: () async {
+                    final sample = c.locale == 'hi'
+                        ? 'एक गोली भोजन के साथ सुबह आठ बजे लें।'
+                        : 'Take one tablet with food at 8:00 AM.';
+                    final ok = await c.speakApproved(sample);
+                    if (!context.mounted) return;
+                    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                        content: Text(ok
+                            ? 'Sample played on this device.'
+                            : 'Voice sample is not available for this language yet.')));
+                  },
+                  icon: const Icon(Icons.play_arrow_rounded),
+                  label: const Text('Listen to a sample'),
                 ),
               ]),
             ),
@@ -126,22 +185,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
           Card(
             child: Column(children: [
               const ListTile(
-                leading: Icon(Icons.wifi_off_outlined, color: AppTokens.emerald),
-                title: Text('Demo build — nothing leaves this phone'),
-                subtitle: Text('The simulated assistant runs entirely on-device.'),
-                trailing: Chip(label: Text('Offline', style: TextStyle(fontSize: 11))),
+                leading: Icon(Icons.lock_outline_rounded, color: AppTokens.emerald),
+                title: Text('Your medicines stay on this phone'),
+                subtitle: Text('No account is needed. Nothing is uploaded in this demo.'),
               ),
               ListTile(
                 leading: const Icon(Icons.download_outlined),
-                title: const Text('Export this profile'),
-                subtitle: const Text('Sensitive readable copy — explicit action only'),
+                title: const Text('Download my medicines'),
+                subtitle: const Text('A readable copy of this profile. We will ask you to confirm first.'),
                 onTap: _export,
               ),
               ListTile(
                 leading: const Icon(Icons.delete_forever_outlined, color: AppTokens.danger),
-                title: const Text('Delete active profile',
+                title: const Text('Delete this profile',
                     style: TextStyle(color: AppTokens.danger)),
-                subtitle: const Text('Permanently erases encrypted data for this profile'),
+                subtitle: const Text('Deletes this profile and all its medicines and reminders. This cannot be undone.'),
                 onTap: _deleteProfile,
               ),
             ]),
@@ -190,9 +248,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ListTile(
                 title: const Text('Language coverage'),
                 subtitle: Text(
-                    'Available now: English, हिन्दी (Hindi)\n'
-                    'In testing: ${languageName('or')}\n'
-                    'All 22 scheduled Indian languages are planned; each is enabled only after native-speaker review and tests.'),
+                    'English and हिन्दी (Hindi) are available now. '
+                    '${languageName('or')} is being tested. More Indian languages are on the way, each checked by native speakers first.'),
               ),
               const ListTile(
                 title: Text('Build'),

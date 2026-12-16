@@ -100,6 +100,27 @@ class AppController extends ChangeNotifier {
             (settings['active_profile_id'] ?? profiles.first['id']).toString();
       }
       await _refreshViews();
+      // Restore an unfinished review draft across restarts (offline state).
+      final savedDraft =
+          (data['settings'] as Map?)?['pending_draft_json'] as String?;
+      if (savedDraft != null && savedDraft.isNotEmpty && activeProfileId != null) {
+        try {
+          final decoded = jsonDecode(savedDraft) as Map<String, dynamic>;
+          if (decoded['profile_id']?.toString() == activeProfileId) {
+            pendingDraft = ProposalDraft.fromJson(
+                Map<String, dynamic>.from(decoded['draft'] as Map));
+            pendingEvidenceId =
+                pendingDraft!.provenance.isEmpty ? null : pendingDraft!.provenance.first.evidenceId;
+            final known = evidence.map((e) => e['id'].toString()).toSet();
+            final r =
+                evaluateDraft(pendingDraft!, knownEvidenceIds: known);
+            pendingBlockers = r.blockers;
+            canConfirm = r.canConfirm;
+          }
+        } catch (_) {
+          pendingDraft = null; // corrupted saved draft: drop safely
+        }
+      }
     } catch (e) {
       error = 'Could not open encrypted local storage. Your data was not changed.';
       debugPrint('init failed: $e');
@@ -140,7 +161,7 @@ class AppController extends ChangeNotifier {
     await repo.transact((d) async {
       (d['profiles'] as List).add({
         'id': pid,
-        'name': name.trim().isEmpty ? 'Me' : name.trim(),
+        'name': name.trim().isEmpty ? 'Main profile' : name.trim(),
         'created_at': DateTime.now().toUtc().toIso8601String(),
       });
       final s = Map<String, dynamic>.from((d['settings'] as Map?) ?? {});
@@ -165,6 +186,26 @@ class AppController extends ChangeNotifier {
       d['settings'] = s;
     });
     await _refreshViews();
+    // Restore this profile's saved draft, if any (other profile's draft
+    // stays stored under its own profile id and is ignored here).
+    try {
+      final data = await repo.load();
+      final saved =
+          (data['settings'] as Map?)?['pending_draft_json'] as String?;
+      if (saved != null && saved.isNotEmpty) {
+        final decoded = jsonDecode(saved) as Map<String, dynamic>;
+        if (decoded['profile_id']?.toString() == activeProfileId) {
+          pendingDraft = ProposalDraft.fromJson(
+              Map<String, dynamic>.from(decoded['draft'] as Map));
+          final known = evidence.map((e) => e['id'].toString()).toSet();
+          final r = evaluateDraft(pendingDraft!, knownEvidenceIds: known);
+          pendingBlockers = r.blockers;
+          canConfirm = r.canConfirm;
+        }
+      }
+    } catch (_) {
+      pendingDraft = null;
+    }
     notifyListeners();
   }
 
@@ -241,6 +282,23 @@ class AppController extends ChangeNotifier {
     return id;
   }
 
+  /// Persist (or clear) the pending draft inside the encrypted vault so a
+  /// half-finished review survives app restarts.
+  Future<void> persistPendingDraft() async {
+    await repo.transact((d) async {
+      final s = Map<String, dynamic>.from((d['settings'] as Map?) ?? {});
+      if (pendingDraft == null || activeProfileId == null) {
+        s.remove('pending_draft_json');
+      } else {
+        s['pending_draft_json'] = jsonEncode({
+          'profile_id': activeProfileId,
+          'draft': pendingDraft!.toJson(),
+        });
+      }
+      d['settings'] = s;
+    });
+  }
+
   Future<void> _appendAssistant(String text, String kind) async {
     await repo.transact((d) async {
       (d['messages'] as List).add({
@@ -302,6 +360,29 @@ class AppController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Attach a photo directly to a saved medicine (no new AI draft created).
+  Future<void> attachPhotoEvidence(
+      String medicationId, List<int> bytes) async {
+    if (activeProfileId == null) return;
+    final id = _uuid.v4();
+    final file = await writeEvidence(id, bytes);
+    await repo.transact((d) async {
+      (d['evidence'] as List).add({
+        'id': id,
+        'profile_id': activeProfileId,
+        'medication_id': medicationId,
+        'kind': 'photo',
+        'source_kind': 'printed_label',
+        'file_name': file,
+        'sha256': sha256Hex(bytes),
+        'excerpt': '',
+        'created_at': DateTime.now().toUtc().toIso8601String(),
+      });
+    });
+    await _refreshViews();
+    notifyListeners();
+  }
+
   Future<void> _analyze({
     required String text,
     required List<String> mediaIds,
@@ -353,6 +434,7 @@ class AppController extends ChangeNotifier {
     final result = evaluateDraft(pendingDraft!, knownEvidenceIds: known);
     pendingBlockers = result.blockers;
     canConfirm = result.canConfirm;
+    await persistPendingDraft();
     if (canConfirm) {
       final lines = renderReadBack(pendingDraft!.fields, locale);
       await _appendAssistant(
@@ -390,6 +472,7 @@ class AppController extends ChangeNotifier {
     final r = evaluateDraft(draft, knownEvidenceIds: known);
     pendingBlockers = r.blockers;
     canConfirm = r.canConfirm;
+    unawaited(persistPendingDraft());
     notifyListeners();
   }
 
@@ -537,6 +620,7 @@ class AppController extends ChangeNotifier {
           'alert_time': ref.alertLocalTime,
           'dose_quantity': slot.doseQuantity,
           'dose_unit': slot.doseUnit,
+          'route': slot.route,
           'meal_relation': mealToJson(slot.mealRelation),
           'epoch_millis': conv.instant?.millisecondsSinceEpoch,
           'request_code': code,
@@ -576,6 +660,7 @@ class AppController extends ChangeNotifier {
     pendingDraft = null;
     pendingBlockers = [];
     canConfirm = false;
+    await persistPendingDraft();
     await processOutbox();
     await _refreshViews();
     notice = 'Saved. Reminders set on this device.';
@@ -722,6 +807,7 @@ class AppController extends ChangeNotifier {
     final r = evaluateDraft(draft, knownEvidenceIds: known);
     pendingBlockers = r.blockers;
     canConfirm = r.canConfirm;
+    unawaited(persistPendingDraft());
     notifyListeners();
     return true;
   }

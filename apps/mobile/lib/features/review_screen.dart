@@ -139,7 +139,7 @@ class _ReviewScreenState extends State<ReviewScreen> {
     return Scaffold(
       appBar: AppBar(
         title: const Text('Review before saving'),
-        actions: const [Padding(padding: EdgeInsets.only(right: 12), child: MockBadge())],
+        actions: const [],
       ),
       body: Column(children: [
         Expanded(

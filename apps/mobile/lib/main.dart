@@ -22,6 +22,7 @@ import 'features/medicines_screen.dart';
 import 'features/onboarding_screen.dart';
 import 'features/routine_screen.dart';
 import 'platform/alarm_scheduler.dart';
+import 'platform/sherpa_tts.dart';
 
 class _FileByteStore implements ByteStore {
   _FileByteStore(this._file);
@@ -85,6 +86,9 @@ Future<AppController> _buildController() async {
       return await f.exists() ? f.readAsBytes() : null;
     },
   );
+  // On-device Piper voice (English); Hindi pack withheld pending license
+  // verification + native review (docs/TTS_EVALUATION.md).
+  controller.tts = SherpaTtsEngine();
   await controller.init();
   return controller;
 }
@@ -156,13 +160,24 @@ class AushadhiApp extends StatelessWidget {
         themeMode: ThemeMode.system,
         builder: (context, child) {
           final mq = MediaQuery.of(context);
-          return MediaQuery(
+          final isDark = mq.platformBrightness == Brightness.dark;
+          return AnnotatedRegion<SystemUiOverlayStyle>(
+            value: SystemUiOverlayStyle(
+              statusBarColor: Colors.transparent,
+              statusBarIconBrightness:
+                  isDark ? Brightness.light : Brightness.dark,
+              statusBarBrightness: isDark ? Brightness.dark : Brightness.light,
+              systemNavigationBarIconBrightness:
+                  isDark ? Brightness.light : Brightness.dark,
+            ),
+            child: MediaQuery(
             data: mq.copyWith(
               textScaler: controller.largeText
                   ? const TextScaler.linear(1.3)
                   : mq.textScaler.clamp(minScaleFactor: 1.0, maxScaleFactor: 2.0),
             ),
             child: child ?? const SizedBox(),
+          ),
           );
         },
         home: controller.loading
@@ -198,7 +213,8 @@ class _ShellState extends State<_Shell> {
     final c = widget.controller;
     final screens = [
       ChatScreen(controller: c),
-      MedicinesScreen(controller: c),
+      MedicinesScreen(
+          controller: c, onAddMedicine: () => setState(() => _index = 0)),
       RoutineScreen(controller: c),
       FamilyScreen(controller: c),
     ];

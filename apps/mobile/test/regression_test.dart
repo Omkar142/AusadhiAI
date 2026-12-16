@@ -6,6 +6,8 @@ import 'package:aushadhi_ai/domain/mock_ai_provider.dart';
 import 'package:aushadhi_ai/domain/scheduler.dart';
 import 'package:aushadhi_ai/main.dart';
 import 'package:aushadhi_ai/platform/alarm_scheduler.dart';
+import 'package:aushadhi_ai/platform/sherpa_tts.dart';
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -43,7 +45,7 @@ void main() {
       final s = doseSummary('1', 'tablet', 'oral', 'with', 'en');
       expect(s, contains('with food'));
       expect(s, isNot(equals('1 tablet · with')));
-      expect(s.toLowerCase(), contains('oral'));
+      expect(s.toLowerCase(), contains('by mouth'));
       final hi = doseSummary('1', 'tablet', 'oral', 'with', 'hi');
       expect(hi, contains('भोजन के साथ'));
     });
@@ -51,7 +53,11 @@ void main() {
     test('language labels are native names, never raw codes', () {
       expect(languageName('or'), contains('Odia'));
       expect(languageName('or'), isNot(equals('or')));
-      expect(languageStatus('or'), contains('not yet available'));
+      expect(languageStatus('or'), contains('Coming soon'));
+      expect(formatTime12h('08:00'), '8:00 AM');
+      expect(formatTime12h('19:00'), '7:00 PM');
+      expect(formatTime12h('12:00'), '12:00 PM');
+      expect(friendlyDate('2026-12-16'), '16 Dec 2026');
       expect(languageName('mr'), contains('Marathi'));
     });
 
@@ -112,7 +118,41 @@ void main() {
       expect(past.length, lessThan(c.occurrences.length));
     });
 
-    test('correction draft starts from confirmed version, original stays saved',
+    test('unfinished draft survives controller restart (encrypted vault)',
+      () async {
+    final store = MemoryByteStore();
+    final key = generateKeyBytes();
+    final files = <String, List<int>>{};
+    Future<AppController> make() async {
+      final vault = Vault(key, store);
+      final c = AppController(
+        repo: VaultRepository(vault),
+        vault: vault,
+        ai: const MockAiProvider(),
+        alarms: FakeAlarmScheduler(),
+        timeZoneId: 'Asia/Kolkata',
+        writeEvidence: (id, bytes) async {
+          files['$id.enc'] = await vault.encryptMedia(bytes);
+          return '$id.enc';
+        },
+        readEvidence: (name) async => files[name],
+      );
+      await c.init();
+      return c;
+    }
+
+    final c1 = await make();
+    await c1.completeOnboarding('Test', 'en');
+    await c1.sendText('Metformin 500 mg, 1 tablet'); // incomplete draft
+    expect(c1.pendingDraft, isNotNull);
+    expect(c1.canConfirm, isFalse);
+    final c2 = await make(); // simulated app restart
+    expect(c2.pendingDraft, isNotNull);
+    expect(c2.pendingDraft!.fields.medicineLabel, 'Metformin');
+    expect(c2.canConfirm, isFalse);
+  });
+
+  test('correction draft starts from confirmed version, original stays saved',
         () async {
       final c = await _controller(FakeAlarmScheduler());
       await c.completeOnboarding('Test', 'en');
@@ -124,6 +164,16 @@ void main() {
       // Confirmed version still active until correction is confirmed.
       expect(c.versionFor(medId), isNotNull);
     });
+  });
+
+  test('WAV encoder produces valid PCM16 header', () {
+    final wav = encodeWavPcm16(Float32List.fromList([0.0, 0.5, -0.5]), 22050);
+    expect(String.fromCharCodes(wav.sublist(0, 4)), 'RIFF');
+    expect(String.fromCharCodes(wav.sublist(8, 12)), 'WAVE');
+    expect(wav.length, 44 + 6);
+    // 0.5 -> 16384 (0x4000), little-endian bytes 00 40 at offset 46.
+    expect(wav[46], 0x00);
+    expect(wav[47], 0x40);
   });
 
   testWidgets('onboarding shows native language names + demo badge',

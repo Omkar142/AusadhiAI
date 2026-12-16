@@ -1,6 +1,9 @@
 import 'dart:typed_data';
 
+import 'dart:io';
+
 import 'package:audioplayers/audioplayers.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
@@ -13,8 +16,9 @@ import 'design.dart';
 enum _Filter { all, active, needsReview, archived }
 
 class MedicinesScreen extends StatefulWidget {
-  const MedicinesScreen({super.key, required this.controller});
+  const MedicinesScreen({super.key, required this.controller, this.onAddMedicine});
   final AppController controller;
+  final VoidCallback? onAddMedicine;
   @override
   State<MedicinesScreen> createState() => _MedicinesScreenState();
 }
@@ -47,7 +51,7 @@ class _MedicinesScreenState extends State<MedicinesScreen> {
     return Scaffold(
       appBar: AppBar(
         title: const Text('Medicine library'),
-        actions: const [Padding(padding: EdgeInsets.only(right: 12), child: MockBadge())],
+        actions: const [],
       ),
       body: ListView(
         padding: const EdgeInsets.only(bottom: 20),
@@ -69,9 +73,9 @@ class _MedicinesScreenState extends State<MedicinesScreen> {
                 FilterChip(
                   label: Text(switch (f) {
                     _Filter.all => 'All',
-                    _Filter.active => 'Active',
-                    _Filter.needsReview => 'Needs review',
-                    _Filter.archived => 'Archived',
+                    _Filter.active => 'Taking',
+                    _Filter.needsReview => 'Needs checking',
+                    _Filter.archived => 'Finished',
                   }),
                   selected: _filter == f,
                   onSelected: (_) => setState(() => _filter = f),
@@ -108,11 +112,15 @@ class _MedicinesScreenState extends State<MedicinesScreen> {
               ]),
             ),
           for (final med in meds) _MedCard(med: med, controller: c),
-          const Padding(
-            padding: EdgeInsets.fromLTRB(20, 10, 20, 0),
-            child: Text(
-              'Photos shown are your own saved photos. The patterned tile appears only when no photo was saved — it never imitates real packaging.',
-              style: TextStyle(fontSize: 12.5, color: AppTokens.inkSoft),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
+            child: FilledButton.tonalIcon(
+              onPressed: widget.onAddMedicine ??
+                  () => Navigator.of(context).push(MaterialPageRoute(
+                      builder: (_) => ChatScreen(controller: c))),
+              icon: const Icon(Icons.add),
+              label: const Text('Add a medicine'),
+              style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
             ),
           ),
         ],
@@ -156,7 +164,7 @@ class _MedCard extends StatelessWidget {
                   ),
                   if (v == null)
                     const Chip(
-                        label: Text('Archived', style: TextStyle(fontSize: 11))),
+                        label: Text('Finished', style: TextStyle(fontSize: 11))),
                 ]),
                 if (fields?.printedStrength != null)
                   Text(fields!.printedStrength!,
@@ -185,8 +193,42 @@ class _MedCard extends StatelessWidget {
     );
   }
 
+  Future<void> _addPhoto(BuildContext context) async {
+    final shot = await ImagePicker().pickImage(source: ImageSource.gallery, imageQuality: 85);
+    if (shot == null) return;
+    final bytes = await File(shot.path).readAsBytes();
+    await controller.attachPhotoEvidence(med['id'].toString(), bytes);
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Photo saved with this medicine.')));
+    }
+  }
+
   Widget _thumb(AppController c, String? photoId, String name) {
-    if (photoId == null) return MedFallbackArt(name: name, size: 68);
+    if (photoId == null) {
+      return Builder(
+        builder: (context) => InkWell(
+          borderRadius: BorderRadius.circular(18),
+          onTap: () => _addPhoto(context),
+          child: Stack(alignment: Alignment.bottomCenter, children: [
+            MedFallbackArt(name: name, size: 68),
+            Container(
+              margin: const EdgeInsets.only(bottom: 4),
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.85),
+                  borderRadius: BorderRadius.circular(10)),
+              child: const Row(mainAxisSize: MainAxisSize.min, children: [
+                Icon(Icons.camera_alt_outlined, size: 11, color: AppTokens.emeraldDeep),
+                SizedBox(width: 3),
+                Text('Add photo',
+                    style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: AppTokens.emeraldDeep)),
+              ]),
+            ),
+          ]),
+        ),
+      );
+    }
     return FutureBuilder<List<int>?>(
       future: c.loadEvidenceBytes(photoId),
       builder: (context, snap) {
@@ -202,6 +244,11 @@ class _MedCard extends StatelessWidget {
   }
 
   String? _latestPhotoFor(AppController c) {
+    for (final e in c.evidence.reversed) {
+      if (e['kind'] == 'photo' && e['medication_id'] == med['id']) {
+        return e['id'].toString();
+      }
+    }
     for (final e in c.evidence.reversed) {
       if (e['kind'] == 'photo') return e['id'].toString();
     }
@@ -223,10 +270,10 @@ class _MedCard extends StatelessWidget {
     final today = DateTime(now.year, now.month, now.day);
     final day = DateTime(at.year, at.month, at.day);
     final when = day == today
-        ? 'Today ${o['alert_time']}'
+        ? 'Today ${formatTime12h(o['alert_time']?.toString())}'
         : day == today.add(const Duration(days: 1))
-            ? 'Tomorrow ${o['alert_time']}'
-            : '${DateFormat('EEE d MMM').format(at)} ${o['alert_time']}';
+            ? 'Tomorrow ${formatTime12h(o['alert_time']?.toString())}'
+            : '${friendlyDate(at.toIso8601String())} ${formatTime12h(o['alert_time']?.toString())}';
     return 'Next reminder: $when';
   }
 }
@@ -286,8 +333,8 @@ class MedicineDetailScreen extends StatelessWidget {
                               color: Colors.white.withValues(alpha: 0.85), fontSize: 14)),
                     Text(
                       history.isEmpty
-                          ? 'Archived'
-                          : 'Version ${history.first['revision']} • ${history.first['status']}',
+                          ? 'Finished'
+                          : 'Saved ${friendlyDate(history.first['created_at']?.toString())}',
                       style: TextStyle(
                           color: Colors.white.withValues(alpha: 0.75), fontSize: 13),
                     ),
@@ -303,12 +350,41 @@ class MedicineDetailScreen extends StatelessWidget {
                 padding: const EdgeInsets.all(16),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
-                  children: renderReadBack(current, c.locale)
-                      .map((l) => Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 2.5),
-                            child: Text(l, style: const TextStyle(fontSize: 16, height: 1.35)),
-                          ))
-                      .toList(),
+                  children: [
+                    _InfoRow(
+                      icon: Icons.schedule_rounded,
+                      label: 'When',
+                      value: current.administrations
+                          .map((a) => formatTime12h(a.alertLocalTime))
+                          .where((s) => s.isNotEmpty)
+                          .join(' and '),
+                    ),
+                    for (final a in current.administrations)
+                      _InfoRow(
+                        icon: Icons.medication_rounded,
+                        label: 'How much',
+                        value: doseSummary(
+                            a.doseQuantity,
+                            a.doseUnit,
+                            a.route,
+                            a.mealRelation == MealRelation.unknown
+                                ? null
+                                : mealToJson(a.mealRelation),
+                            c.locale),
+                      ),
+                    _InfoRow(
+                      icon: Icons.repeat_rounded,
+                      label: 'How often',
+                      value: recurrenceText(current, c.locale),
+                    ),
+                    _InfoRow(
+                      icon: Icons.event_outlined,
+                      label: 'How long',
+                      value: current.ongoingExplicit == true
+                          ? 'Ongoing — no end date reported'
+                          : '${friendlyDate(current.startDate)} to ${friendlyDate(current.endDate)}',
+                    ),
+                  ],
                 ),
               ),
             ),
@@ -329,7 +405,7 @@ class MedicineDetailScreen extends StatelessWidget {
                     }
                   },
                   icon: const Icon(Icons.edit_outlined),
-                  label: const Text('Correct instructions'),
+                  label: const Text('Correct'),
                 ),
               ),
               const SizedBox(width: 10),
@@ -344,7 +420,7 @@ class MedicineDetailScreen extends StatelessWidget {
                     }
                   },
                   icon: const Icon(Icons.archive_outlined),
-                  label: const Text('Archive'),
+                  label: const Text('Stop & hide'),
                 ),
               ),
             ]),
@@ -499,6 +575,40 @@ class MedicineDetailScreen extends StatelessWidget {
   }
 }
 
+class _InfoRow extends StatelessWidget {
+  const _InfoRow({required this.icon, required this.label, required this.value});
+  final IconData icon;
+  final String label;
+  final String value;
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 7),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Container(
+            width: 38,
+            height: 38,
+            decoration: BoxDecoration(
+                color: AppTokens.mint, borderRadius: BorderRadius.circular(12)),
+            child: Icon(icon, size: 20, color: AppTokens.emeraldDeep),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(label,
+                  style: const TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                      color: AppTokens.inkSoft,
+                      letterSpacing: 0.4)),
+              Text(value,
+                  style: const TextStyle(
+                      fontSize: 16.5, fontWeight: FontWeight.w700, height: 1.3)),
+            ]),
+          ),
+        ]),
+      );
+}
+
 class _IntakeCalendar extends StatelessWidget {
   const _IntakeCalendar({required this.controller, required this.medicationId});
   final AppController controller;
@@ -526,7 +636,7 @@ class _IntakeCalendar extends StatelessWidget {
           const SizedBox(height: 10),
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: ['M', 'T', 'W', 'T', 'F', 'S', 'S']
+            children: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
                 .map((d) => Text(d,
                     style: const TextStyle(
                         fontWeight: FontWeight.w700, color: AppTokens.inkSoft)))
@@ -560,10 +670,14 @@ class _IntakeCalendar extends StatelessWidget {
                   shape: BoxShape.circle,
                   color: occs.isEmpty
                       ? Colors.transparent
-                      : color.withValues(alpha: occs.isEmpty ? 0 : 0.16),
-                  border: Border.all(
-                      color: isToday ? AppTokens.emerald : color.withValues(alpha: 0.6),
-                      width: isToday ? 2 : 1),
+                      : color.withValues(alpha: 0.16),
+                  border: (occs.isEmpty && !isToday)
+                      ? null // days outside the course: plain numbers, no dose circle
+                      : Border.all(
+                          color: isToday
+                              ? AppTokens.emerald
+                              : color.withValues(alpha: 0.6),
+                          width: isToday ? 2 : 1),
                 ),
                 child: Center(
                   child: Text('$day',
@@ -580,7 +694,7 @@ class _IntakeCalendar extends StatelessWidget {
           const Wrap(spacing: 14, children: [
             _Legend(color: AppTokens.emerald, label: 'Taken'),
             _Legend(color: AppTokens.danger, label: 'Not taken'),
-            _Legend(color: AppTokens.inkSoft, label: 'Planned'),
+            _Legend(color: AppTokens.inkSoft, label: 'Medicine days (planned)'),
           ]),
         ],),
       ),
