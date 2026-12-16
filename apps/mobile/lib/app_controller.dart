@@ -19,6 +19,7 @@ import 'domain/proposal_validator.dart';
 import 'domain/safety_policy.dart';
 import 'domain/scheduler.dart';
 import 'platform/alarm_scheduler.dart';
+import 'platform/tts_engine.dart';
 
 typedef EvidenceWriter = Future<String> Function(String id, List<int> bytes);
 typedef EvidenceReader = Future<List<int>?> Function(String fileName);
@@ -41,6 +42,22 @@ class AppController extends ChangeNotifier {
   final EvidenceWriter writeEvidence;
   final EvidenceReader readEvidence;
   String timeZoneId;
+
+  /// On-device TTS. Only approved-template text may be synthesized.
+  TtsEngine tts = UnsupportedTtsEngine();
+
+  /// Speak [approvedText] (template-rendered, never raw model output).
+  /// Returns false when no validated pack exists — UI falls back to text.
+  Future<bool> speakApproved(String approvedText) async {
+    if (!tts.supports(locale)) return false;
+    try {
+      final bytes = await tts.synthesize(approvedText, locale);
+      await tts.play(bytes);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
 
   final _uuid = const Uuid();
   bool loading = true;
@@ -299,12 +316,20 @@ class AppController extends ChangeNotifier {
       text: text,
       mediaEvidenceIds: mediaIds,
     );
+    final gen = _analyzeGen;
     final proposal = await ai.analyze(req);
+    if (gen != _analyzeGen) {
+      await _appendAssistant(
+          'Cancelled — nothing was saved from that try. Your original message is kept above.',
+          'error');
+      return;
+    }
     final shapeErrors = validateProposal(proposal);
     if (shapeErrors.isNotEmpty) {
+      _lastFailed = (text: text, mediaIds: mediaIds, evidenceId: evidenceId);
       await _appendAssistant(
           'Simulated AI reply was not understandable, so nothing was saved. '
-          'Your original message is kept above — please try rephrasing.',
+          'Your original message is kept above — please try rephrasing, or tap Retry.',
           'error');
       return;
     }
@@ -616,8 +641,112 @@ class AppController extends ChangeNotifier {
 
   // ---- intake ---------------------------------------------------------------
 
-  Future<void> logIntake(String occurrenceKey, String action,
+  int _analyzeGen = 0;
+  ({String text, List<String> mediaIds, String evidenceId})? _lastFailed;
+
+  /// Cancel any in-flight analysis; stale results are discarded (§2).
+  void cancelPending() {
+    _analyzeGen++;
+    notice = 'Cancelled — nothing was saved from that try.';
+    notifyListeners();
+  }
+
+  /// "I don't know" clarification answer: draft stays a clarifying
+  /// reminder only — never a medication reminder (§2 contextual action).
+  Future<void> noteClarificationUnknown() async {
+    await _appendAssistant(
+        'Noted — that stays as a draft. I’ll remind you to clarify; '
+        'no medication reminder was set. You can complete it anytime in Review.',
+        'clarify_done');
+    await _refreshViews();
+    notifyListeners();
+  }
+
+  Future<void> retryLastFailed() async {
+    final f = _lastFailed;
+    if (f == null) return;
+    _lastFailed = null;
+    await _analyze(text: f.text, mediaIds: f.mediaIds, evidenceId: f.evidenceId);
+    await _refreshViews();
+    notifyListeners();
+  }
+
+  /// Scheduled instant for an occurrence row (device-local wall clock).
+  DateTime? occurrenceInstant(Map<String, dynamic> occ) {
+    final epoch = (occ['epoch_millis'] as num?)?.toInt();
+    if (epoch != null) return DateTime.fromMillisecondsSinceEpoch(epoch);
+    final d = occ['local_date']?.toString() ?? '';
+    final t = (occ['alert_time'] ?? '00:00').toString();
+    return localToInstant(d, t).instant;
+  }
+
+  /// A dose can only be logged from 15 minutes before its time until the
+  /// end of its day — future doses can never be logged early (§8).
+  bool isLoggableNow(Map<String, dynamic> occ, {DateTime? now}) {
+    final at = occurrenceInstant(occ);
+    if (at == null) return false;
+    final n = now ?? DateTime.now();
+    return !at.isAfter(n.add(const Duration(minutes: 15)));
+  }
+
+  /// Past occurrences only — intake history must never present the future
+  /// as history (§8).
+  List<Map<String, dynamic>> pastOccurrencesFor(
+      String medicationId, {DateTime? now}) {
+    final n = now ?? DateTime.now();
+    return occurrences.where((o) {
+      if (o['medication_id'] != medicationId) return false;
+      final at = occurrenceInstant(o);
+      return at != null && !at.isAfter(n);
+    }).toList()
+      ..sort((a, b) =>
+          (b['local_date'] ?? '').toString().compareTo((a['local_date'] ?? '').toString()));
+  }
+
+  /// Start a correction draft from the confirmed version (§5 edit workflow).
+  /// The confirmed version stays active until the correction is confirmed.
+  bool startCorrection(String medicationId) {
+    final v = versionFor(medicationId);
+    if (v == null) return false;
+    final draft = ProposalDraft.fromJson({
+      'fields': v['fields'],
+      'provenance': v['provenance'],
+      'identity_status': v['identity_status'],
+      'missing_fields': <String>[],
+      'conflicts': <String>[],
+    });
+    pendingDraft = draft;
+    final prov = draft.provenance;
+    pendingEvidenceId = prov.isNotEmpty ? prov.first.evidenceId : pendingEvidenceId;
+    final known = evidence.map((e) => e['id'].toString()).toSet();
+    final r = evaluateDraft(draft, knownEvidenceIds: known);
+    pendingBlockers = r.blockers;
+    canConfirm = r.canConfirm;
+    notifyListeners();
+    return true;
+  }
+
+  Future<bool> logIntake(String occurrenceKey, String action,
       {int snoozeMinutes = 15}) async {
+    final occ = occurrences.firstWhere(
+        (o) => o['occurrence_key'] == occurrenceKey,
+        orElse: () => {});
+    if (occ.isEmpty) return false;
+    // Duplicate guard: an already-logged dose cannot be logged again (§8).
+    if ((action == 'taken' || action == 'not_taken' || action == 'snooze') &&
+        occ['intake'] != null) {
+      notice = 'Already logged — tap Undo first to change it.';
+      notifyListeners();
+      return false;
+    }
+    if (action == 'undo' && occ['intake'] == null) return false;
+    // Future-dose guard (§8): never log before the dose window opens.
+    if ((action == 'taken' || action == 'not_taken' || action == 'snooze') &&
+        !isLoggableNow(occ)) {
+      notice = 'This dose is not due yet.';
+      notifyListeners();
+      return false;
+    }
     final clientActionId = _uuid.v4();
     await repo.transact((d) async {
       final events = (d['intake_events'] as List);
@@ -661,6 +790,7 @@ class AppController extends ChangeNotifier {
     }
     await _refreshViews();
     notifyListeners();
+    return true;
   }
 
   /// Drain notification actions queued by the native side.

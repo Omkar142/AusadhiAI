@@ -110,3 +110,66 @@ String missedDoseText(String locale) => _l(locale,
 String mockBanner(String locale) => _l(locale,
     'MOCK MODE — simulated AI on this device. Nothing is sent anywhere.',
     'मॉक मोड — इस डिवाइस पर अनुकरणित AI। कुछ भी कहीं नहीं भेजा जाता।');
+
+/// Native-name + plain-language status for every framework locale.
+/// Never show raw BCP-47 codes like "or" as a language label (§8).
+String languageName(String code) => switch (code) {
+      'en' => 'English',
+      'hi' => 'हिन्दी (Hindi)',
+      'or' => 'ଓଡ଼ିଆ (Odia)',
+      'mr' => 'मराठी (Marathi)',
+      'ta' => 'தமிழ் (Tamil)',
+      'bn' => 'বাংলা (Bengali)',
+      'as' => 'অসমীয়া (Assamese)',
+      'brx' => 'बड़ो (Bodo)',
+      'doi' => 'डोगरी (Dogri)',
+      'gu' => 'ગુજરાતી (Gujarati)',
+      'kn' => 'ಕನ್ನಡ (Kannada)',
+      'ks' => 'कॉशुर (Kashmiri)',
+      'kok' => 'कोंकणी (Konkani)',
+      'mai' => 'मैथिली (Maithili)',
+      'ml' => 'മലയാളം (Malayalam)',
+      'mni' => 'ꯃꯅꯤꯄꯨꯔꯤ (Manipuri)',
+      'ne' => 'नेपाली (Nepali)',
+      'pa' => 'ਪੰਜਾਬੀ (Punjabi)',
+      'sa' => 'संस्कृतम् (Sanskrit)',
+      'sat' => 'ᱥᱟᱱᱛᱟᱲᱤ (Santali)',
+      'sd' => 'سنڌي (Sindhi)',
+      'te' => 'తెలుగు (Telugu)',
+      'ur' => 'اردو (Urdu)',
+      _ => code,
+    };
+
+String languageStatus(String code) => switch (code) {
+      'en' => 'Available now',
+      'hi' => 'Available now • उपलब्ध',
+      'or' => 'In testing — not yet available for medicines',
+      _ => 'Coming soon — not yet validated',
+    };
+
+/// Patient-facing alarm/reminder label. Raw scheduler states
+/// (accepted_by_os, pending_os, …) must never reach patient screens (§4).
+String alarmLabel(String? status) => switch (status) {
+      'accepted_by_os' => 'Reminder set on this device',
+      'pending_os' => 'Reminder being set…',
+      'cancelled' => 'Reminder cancelled',
+      'failed' => 'Reminder needs attention — open Family → Settings',
+      'dst_gap_needs_review' => 'Time needs your review (clock change)',
+      _ => 'Reminder scheduled',
+    };
+
+/// Complete dose line — fixes truncated "1 tablet · with" (§4/§8).
+String doseSummary(String? qty, String? unit, String? route, String? mealJson,
+    String locale) {
+  final parts = <String>[
+    [qty, unit].whereType<String>().where((s) => s.isNotEmpty).join(' '),
+    if (route != null && route.isNotEmpty)
+      locale == 'hi' ? 'मुँह से लें' : route,
+  ].where((s) => s.isNotEmpty).toList();
+  final meal = mealText(mealFromJson(mealJson), locale);
+  final head = parts.join(', ');
+  if (mealJson == null || mealJson == 'explicit_none') {
+    return head.isEmpty ? meal : '$head • $meal';
+  }
+  return head.isEmpty ? meal : '$head • $meal';
+}

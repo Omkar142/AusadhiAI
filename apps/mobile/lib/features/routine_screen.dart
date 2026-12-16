@@ -1,41 +1,77 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:intl/intl.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 import '../app_controller.dart';
+import '../core/l10n.dart';
 import 'design.dart';
 
-class RoutineScreen extends StatelessWidget {
+class RoutineScreen extends StatefulWidget {
   const RoutineScreen({super.key, required this.controller});
   final AppController controller;
+  @override
+  State<RoutineScreen> createState() => _RoutineScreenState();
+}
 
-  String _medName(AppController c, Object? id) {
+class _RoutineScreenState extends State<RoutineScreen> {
+  AppController get c => widget.controller;
+
+  String _medName(Object? id) {
     final m = c.medications.firstWhere((x) => x['id'] == id,
         orElse: () => {'name': 'Medicine'});
     return (m['name'] ?? 'Medicine').toString();
   }
 
+  String _groupOf(DateTime at) {
+    if (at.hour < 12) return 'Morning';
+    if (at.hour < 17) return 'Afternoon';
+    return 'Evening';
+  }
+
+  Future<void> _openExactSettings() async {
+    try {
+      await const MethodChannel('com.aushadhi/alarms')
+          .invokeMethod('openExactAlarmSettings');
+    } catch (_) {
+      await openAppSettings();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    final c = controller;
-    final today = c.todaysOccurrences;
-    final upcoming = c.occurrences
-        .where((o) =>
-            o['intake'] == null &&
-            (o['alarm_status'] == 'accepted_by_os' ||
-                o['alarm_status'] == 'pending_os'))
-        .toList()
-      ..sort((a, b) =>
-          '${a['local_date']}${a['alert_time']}'.compareTo('${b['local_date']}${b['alert_time']}'));
-    final dstIssues = c.occurrences
-        .where((o) => o['alarm_status'] == 'dst_gap_needs_review')
+    final now = DateTime.now();
+    final todayOcc = c.todaysOccurrences;
+    final past = todayOcc
+        .where((o) => !(c.occurrenceInstant(o)?.isAfter(now) ?? false))
         .toList();
+    final future = todayOcc
+        .where((o) => c.occurrenceInstant(o)?.isAfter(now) ?? false)
+        .toList();
+    final takenCount = todayOcc.where((o) => o['intake'] == 'taken').length;
+    final loggedCount = todayOcc.where((o) => o['intake'] != null).length;
+    final next = future.isEmpty
+        ? null
+        : ([...future]..sort((a, b) => (c.occurrenceInstant(a)!)
+            .compareTo(c.occurrenceInstant(b)!)))
+            .first;
+    final groups = <String, List<Map<String, dynamic>>>{};
+    for (final o in [...past, ...future]) {
+      final at = c.occurrenceInstant(o);
+      if (at == null) continue;
+      groups.putIfAbsent(_groupOf(at), () => []).add(o);
+    }
+    for (final list in groups.values) {
+      list.sort((a, b) =>
+          (c.occurrenceInstant(a)!).compareTo(c.occurrenceInstant(b)!));
+    }
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Routine'),
+        title: const Text('Today’s routine'),
         actions: [
           IconButton(
-            tooltip: 'Refresh alarm status',
+            tooltip: 'Refresh',
             onPressed: c.reconcile,
             icon: const Icon(Icons.refresh_rounded),
           ),
@@ -43,15 +79,73 @@ class RoutineScreen extends StatelessWidget {
         ],
       ),
       body: ListView(
-        padding: const EdgeInsets.only(bottom: 20),
+        padding: const EdgeInsets.only(bottom: 24),
         children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 4, 20, 0),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(DateFormat('EEEE, d MMMM').format(now),
+                  style: const TextStyle(color: AppTokens.inkSoft, fontSize: 14.5)),
+              const SizedBox(height: 2),
+              Text(
+                todayOcc.isEmpty
+                    ? 'Nothing scheduled today'
+                    : next == null
+                        ? 'All of today’s doses are behind you'
+                        : 'Next: ${_medName(next['medication_id'])} at ${next['alert_time']}',
+                style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w900, letterSpacing: -0.3),
+              ),
+            ]),
+          ),
+          _WeekStrip(now: now),
+          if (todayOcc.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+              child: HeroPanel(
+                padding: const EdgeInsets.all(18),
+                child: Row(children: [
+                  SizedBox(
+                    width: 64,
+                    height: 64,
+                    child: Stack(alignment: Alignment.center, children: [
+                      CircularProgressIndicator(
+                        value: todayOcc.isEmpty
+                            ? 0
+                            : takenCount / todayOcc.length,
+                        strokeWidth: 7,
+                        backgroundColor: Colors.white.withValues(alpha: 0.22),
+                        valueColor: const AlwaysStoppedAnimation(Color(0xFFFFC46B)),
+                      ),
+                      Text('$takenCount/${todayOcc.length}',
+                          style: const TextStyle(
+                              color: Colors.white, fontWeight: FontWeight.w900, fontSize: 15)),
+                    ]),
+                  ),
+                  const SizedBox(width: 16),
+                  Expanded(
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      const Text('Today’s progress',
+                          style: TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 17)),
+                      Text(
+                        '$loggedCount of ${todayOcc.length} doses logged',
+                        style: TextStyle(color: Colors.white.withValues(alpha: 0.85)),
+                      ),
+                      if (next != null)
+                        Text('Coming up at ${next['alert_time']}',
+                            style: TextStyle(
+                                color: Colors.white.withValues(alpha: 0.75), fontSize: 13)),
+                    ]),
+                  ),
+                ]),
+              ),
+            ),
           Container(
-            margin: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+            margin: const EdgeInsets.fromLTRB(16, 12, 16, 0),
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
               color: (c.exactAlarmAllowed ? AppTokens.emerald : AppTokens.amber)
                   .withValues(alpha: 0.10),
-              borderRadius: BorderRadius.circular(16),
+              borderRadius: BorderRadius.circular(18),
               border: Border.all(
                   color: (c.exactAlarmAllowed ? AppTokens.emerald : AppTokens.amber)
                       .withValues(alpha: 0.45)),
@@ -63,109 +157,192 @@ class RoutineScreen extends StatelessWidget {
               Expanded(
                 child: Text(
                   c.exactAlarmAllowed
-                      ? 'Exact alarms allowed — reminders are set on this device, even offline.'
-                      : 'Exact alarm permission is off — reminders may be delayed by the system. You can allow it in Settings.',
+                      ? 'Reminders will ring on time, even offline.'
+                      : 'Exact timing is off, so Android may delay a reminder. Allow exact alarms for on-time ringing.',
                   style: const TextStyle(fontSize: 14),
                 ),
               ),
               if (!c.exactAlarmAllowed)
-                TextButton(
-                  onPressed: () => openAppSettings(),
-                  child: const Text('Open'),
-                ),
+                TextButton(onPressed: _openExactSettings, child: const Text('Allow')),
             ]),
           ),
-          if (dstIssues.isNotEmpty)
-            Card(
-              color: AppTokens.amber.withValues(alpha: 0.12),
-              child: const Padding(
-                padding: EdgeInsets.all(14),
-                child: Text(
-                    'Some alert times fall in a daylight-saving gap and need your review in Medicines. They were not silently shifted.'),
-              ),
-            ),
-          const SectionTitle('Today'),
-          if (today.isEmpty)
+          if (todayOcc.isEmpty)
             const Padding(
-              padding: EdgeInsets.all(24),
-              child: Text('No reminders today. Saved instructions will appear here.',
-                  textAlign: TextAlign.center, style: TextStyle(fontSize: 16)),
+              padding: EdgeInsets.all(28),
+              child: Column(children: [
+                Icon(Icons.event_available_outlined, size: 52, color: AppTokens.emerald),
+                SizedBox(height: 12),
+                Text('No reminders today.\nSaved instructions from Chat will appear here.',
+                    textAlign: TextAlign.center, style: TextStyle(fontSize: 16)),
+              ]),
             ),
-          for (final o in today)
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(14),
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Row(children: [
-                    const Icon(Icons.alarm_rounded, color: AppTokens.emerald),
-                    const SizedBox(width: 8),
-                    Text(_medName(c, o['medication_id']),
-                        style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 17)),
-                    const Spacer(),
-                    Text(o['alert_time']?.toString() ?? '',
-                        style: const TextStyle(fontWeight: FontWeight.w700)),
-                  ]),
-                  const SizedBox(height: 4),
-                  Text('${o['dose_quantity'] ?? ''} ${o['dose_unit'] ?? ''} • ${o['meal_relation'] ?? ''}'),
-                  const SizedBox(height: 10),
-                  if (o['intake'] == null)
-                    Wrap(spacing: 8, children: [
-                      FilledButton.icon(
-                        onPressed: () => c.logIntake(o['occurrence_key'].toString(), 'taken'),
-                        icon: const Icon(Icons.check),
-                        label: const Text('Taken'),
-                      ),
-                      OutlinedButton.icon(
-                        onPressed: () => c.logIntake(o['occurrence_key'].toString(), 'not_taken'),
-                        icon: const Icon(Icons.close),
-                        label: const Text('Not taken'),
-                      ),
-                      OutlinedButton.icon(
-                        onPressed: () => c.logIntake(o['occurrence_key'].toString(), 'snooze'),
-                        icon: const Icon(Icons.snooze_outlined),
-                        label: const Text('Snooze 15m'),
-                      ),
-                    ])
-                  else
-                    Row(children: [
-                      Icon(
-                        o['intake'] == 'taken' ? Icons.check_circle : Icons.cancel_outlined,
-                        color: o['intake'] == 'taken' ? AppTokens.emerald : AppTokens.danger,
-                      ),
-                      const SizedBox(width: 8),
-                      Text(o['intake'] == 'taken'
-                          ? 'Logged as taken (your report)'
-                          : 'Logged as not taken (your report)'),
-                      const Spacer(),
-                      TextButton(
-                        onPressed: () => c.logIntake(o['occurrence_key'].toString(), 'undo'),
-                        child: const Text('Undo'),
-                      ),
-                    ]),
-                ]),
+          for (final g in ['Morning', 'Afternoon', 'Evening'])
+            if (groups[g]?.isNotEmpty ?? false) ...[
+              SectionHeader('$g ${g == 'Morning' ? '· before noon' : g == 'Afternoon' ? '· 12–5 pm' : '· after 5 pm'}'),
+              for (final o in groups[g]!) _OccurrenceCard(
+                occ: o,
+                medName: _medName(o['medication_id']),
+                controller: c,
+                isPast: !(c.occurrenceInstant(o)?.isAfter(now) ?? false),
               ),
-            ),
-          const SectionTitle('Coming up'),
-          if (upcoming.isEmpty)
-            const Padding(
-              padding: EdgeInsets.symmetric(horizontal: 24),
-              child: Text('Nothing upcoming.'),
-            ),
-          for (final o in upcoming.take(8))
-            ListTile(
-              leading: const Icon(Icons.event_outlined, color: AppTokens.emerald),
-              title: Text('${_medName(c, o['medication_id'])} • ${o['alert_time']}'),
-              subtitle: Text('${o['local_date']} • alarm: ${o['alarm_status']}'),
-            ),
+            ],
           const Padding(
-            padding: EdgeInsets.fromLTRB(20, 12, 20, 0),
+            padding: EdgeInsets.fromLTRB(20, 14, 20, 0),
             child: Text(
-              'Missed a dose? Follow only your printed instructions or ask your pharmacist/prescriber. '
-              'This app never suggests extra doses. Force-stop, power-off, or Do Not Disturb can delay alerts.',
-              style: TextStyle(fontSize: 13),
+              'Missed a dose? Follow only your printed instructions, or ask your pharmacist/prescriber. '
+              'This app never suggests extra doses. Future doses can’t be logged early.',
+              style: TextStyle(fontSize: 13, color: AppTokens.inkSoft, height: 1.45),
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _WeekStrip extends StatelessWidget {
+  const _WeekStrip({required this.now});
+  final DateTime now;
+  @override
+  Widget build(BuildContext context) {
+    final monday = now.subtract(Duration(days: now.weekday - 1));
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: List.generate(7, (i) {
+          final d = monday.add(Duration(days: i));
+          final isToday = d.year == now.year && d.month == now.month && d.day == now.day;
+          return Column(children: [
+            Text(DateFormat('EEE').format(d),
+                style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: isToday ? AppTokens.emeraldDeep : AppTokens.inkSoft)),
+            const SizedBox(height: 5),
+            Container(
+              width: 38,
+              height: 38,
+              decoration: BoxDecoration(
+                color: isToday ? AppTokens.emerald : Colors.transparent,
+                shape: BoxShape.circle,
+                border: isToday
+                    ? null
+                    : Border.all(color: AppTokens.emerald.withValues(alpha: 0.25)),
+              ),
+              child: Center(
+                child: Text('${d.day}',
+                    style: TextStyle(
+                        fontWeight: FontWeight.w800,
+                        color: isToday ? Colors.white : AppTokens.ink)),
+              ),
+            ),
+          ]);
+        }),
+      ),
+    );
+  }
+}
+
+class _OccurrenceCard extends StatelessWidget {
+  const _OccurrenceCard({
+    required this.occ,
+    required this.medName,
+    required this.controller,
+    required this.isPast,
+  });
+  final Map<String, dynamic> occ;
+  final String medName;
+  final AppController controller;
+  final bool isPast;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = controller;
+    final key = occ['occurrence_key'].toString();
+    final loggable = c.isLoggableNow(occ);
+    final logged = occ['intake']?.toString();
+    final summary = doseSummary(
+      occ['dose_quantity']?.toString(),
+      occ['dose_unit']?.toString(),
+      occ['route']?.toString(),
+      occ['meal_relation']?.toString(),
+      c.locale,
+    );
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            Container(
+              width: 44,
+              height: 44,
+              decoration: BoxDecoration(
+                  color: AppTokens.mint, borderRadius: BorderRadius.circular(14)),
+              child: const Icon(Icons.medication_rounded, color: AppTokens.emeraldDeep),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(medName,
+                    style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 16.5)),
+                Text(summary, style: const TextStyle(color: AppTokens.inkSoft, fontSize: 14)),
+              ]),
+            ),
+            Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+              Text(occ['alert_time']?.toString() ?? '',
+                  style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 16)),
+              Text(isPast ? 'Earlier today' : 'Upcoming',
+                  style: TextStyle(
+                      fontSize: 12,
+                      color: isPast ? AppTokens.inkSoft : AppTokens.emerald,
+                      fontWeight: FontWeight.w700)),
+            ]),
+          ]),
+          const SizedBox(height: 10),
+          if (logged == null)
+            Wrap(spacing: 8, runSpacing: 8, children: [
+              FilledButton.icon(
+                onPressed: loggable ? () => c.logIntake(key, 'taken') : null,
+                icon: const Icon(Icons.check),
+                label: const Text('Taken'),
+              ),
+              OutlinedButton.icon(
+                onPressed: loggable ? () => c.logIntake(key, 'not_taken') : null,
+                icon: const Icon(Icons.close),
+                label: const Text('Not taken'),
+              ),
+              OutlinedButton.icon(
+                onPressed: loggable ? () => c.logIntake(key, 'snooze') : null,
+                icon: const Icon(Icons.snooze_outlined),
+                label: const Text('Snooze 15m'),
+              ),
+            ])
+          else
+            Row(children: [
+              Icon(logged == 'taken' ? Icons.check_circle : Icons.cancel_outlined,
+                  color: logged == 'taken' ? AppTokens.emerald : AppTokens.danger),
+              const SizedBox(width: 8),
+              Text(logged == 'taken' ? 'Logged as taken — well done' : 'Logged as not taken'),
+              const Spacer(),
+              TextButton(
+                onPressed: () => c.logIntake(key, 'undo'),
+                child: const Text('Undo'),
+              ),
+            ]),
+          if (logged == null && !loggable)
+            const Padding(
+              padding: EdgeInsets.only(top: 8),
+              child: Text('You can log this from 15 minutes before its time.',
+                  style: TextStyle(fontSize: 12.5, color: AppTokens.inkSoft)),
+            ),
+          if (occ['alarm_status'] == 'dst_gap_needs_review')
+            const Padding(
+              padding: EdgeInsets.only(top: 8),
+              child: Text('Clock-change day: please review this time in Medicines.',
+                  style: TextStyle(fontSize: 12.5, color: AppTokens.amber)),
+            ),
+        ]),
       ),
     );
   }

@@ -6,36 +6,23 @@ import '../app_controller.dart';
 import '../core/l10n.dart';
 import 'design.dart';
 
-class FamilySettingsScreen extends StatefulWidget {
-  const FamilySettingsScreen({super.key, required this.controller});
+class SettingsScreen extends StatefulWidget {
+  const SettingsScreen({super.key, required this.controller});
   final AppController controller;
   @override
-  State<FamilySettingsScreen> createState() => _FamilySettingsScreenState();
+  State<SettingsScreen> createState() => _SettingsScreenState();
 }
 
-class _FamilySettingsScreenState extends State<FamilySettingsScreen> {
+class _SettingsScreenState extends State<SettingsScreen> {
   AppController get c => widget.controller;
 
-  Future<void> _addProfile() async {
-    final nameCtrl = TextEditingController();
-    final name = await showDialog<String>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Add local profile'),
-        content: TextField(
-          controller: nameCtrl,
-          autofocus: true,
-          decoration: const InputDecoration(hintText: 'Name (stored only on this device)'),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-          FilledButton(
-              onPressed: () => Navigator.pop(ctx, nameCtrl.text),
-              child: const Text('Add')),
-        ],
-      ),
-    );
-    if (name != null) await c.createProfile(name);
+  Future<void> _openExactSettings() async {
+    try {
+      await const MethodChannel('com.aushadhi/alarms')
+          .invokeMethod('openExactAlarmSettings');
+    } catch (_) {
+      await openAppSettings();
+    }
   }
 
   Future<void> _deleteProfile() async {
@@ -46,7 +33,9 @@ class _FamilySettingsScreenState extends State<FamilySettingsScreen> {
         content: const Text(
             'This permanently deletes this profile’s encrypted medicines, photos, recordings, and logs on this device. This cannot be undone.'),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Keep')),
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Keep it')),
           FilledButton(
             style: FilledButton.styleFrom(backgroundColor: AppTokens.danger),
             onPressed: () => Navigator.pop(ctx, true),
@@ -55,7 +44,7 @@ class _FamilySettingsScreenState extends State<FamilySettingsScreen> {
         ],
       ),
     );
-    if (ok == true) await c.deleteActiveProfile();
+    if (ok == true && mounted) await c.deleteActiveProfile();
   }
 
   Future<void> _export() async {
@@ -63,18 +52,20 @@ class _FamilySettingsScreenState extends State<FamilySettingsScreen> {
     await showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Export (sensitive)'),
+        title: const Text('Export profile data'),
         content: const Text(
-            'This export contains your private medication history in readable form. '
-            'Only share it somewhere safe. It appears on the clipboard if you tap Copy.'),
+            'This creates a readable copy of this profile’s private history. '
+            'Only keep it somewhere safe — anyone who gets it can read it.'),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
-          FilledButton(
+          TextButton(
+              onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
+          FilledButton.icon(
+            icon: const Icon(Icons.copy_rounded),
+            label: const Text('Copy export'),
             onPressed: () async {
               await Clipboard.setData(ClipboardData(text: json));
               if (ctx.mounted) Navigator.pop(ctx);
             },
-            child: const Text('Copy export'),
           ),
         ],
       ),
@@ -83,86 +74,32 @@ class _FamilySettingsScreenState extends State<FamilySettingsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final active = c.profiles.firstWhere(
-        (p) => p['id'] == c.activeProfileId,
-        orElse: () => {'name': 'Me'});
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Family & Settings'),
+        title: const Text('Settings'),
         actions: const [Padding(padding: EdgeInsets.only(right: 12), child: MockBadge())],
       ),
       body: ListView(
         padding: const EdgeInsets.only(bottom: 24),
         children: [
-          const SectionTitle('Local profiles (no sync)'),
+          const SectionTitle('Accessibility'),
           Card(
             child: Column(children: [
-              RadioGroup<String?>(
-                groupValue: c.activeProfileId,
-                onChanged: (v) {
-                  if (v != null) c.switchProfile(v);
-                },
-                child: Column(
-                  children: [
-                    for (final p in c.profiles)
-                      RadioListTile<String?>(
-                        value: p['id'].toString(),
-                        title: Text((p['name'] ?? 'Profile').toString()),
-                        subtitle:
-                            const Text('Stored encrypted on this device only'),
-                        secondary: const Icon(Icons.person_outline),
-                      ),
-                  ],
-                ),
+              SwitchListTile(
+                title: const Text('Higher contrast'),
+                subtitle: const Text('Stronger text and borders'),
+                value: c.highContrast,
+                onChanged: c.setHighContrast,
               ),
-              ListTile(
-                leading: const Icon(Icons.person_add_outlined),
-                title: const Text('Add family member profile'),
-                onTap: _addProfile,
+              SwitchListTile(
+                title: const Text('Larger text'),
+                subtitle: const Text('Your system text size (up to 200%) is always respected'),
+                value: c.largeText,
+                onChanged: c.setLargeText,
               ),
             ]),
           ),
-          const SectionTitle('Language'),
-          Card(
-            child: Column(children: [
-              RadioGroup<String>(
-                groupValue: c.locale,
-                onChanged: (v) {
-                  if (v != null) c.setLocale(v);
-                },
-                child: Column(
-                  children: [
-                    for (final l in ['en', 'hi'])
-                      RadioListTile<String>(
-                        value: l,
-                        title: Text(l == 'en' ? 'English' : 'हिन्दी (Hindi)'),
-                        subtitle: Text(
-                            l == 'en' ? 'Validated' : 'सत्यापित (validated)'),
-                      ),
-                  ],
-                ),
-              ),
-              const ListTile(
-                dense: true,
-                title: Text('Odia (or)'),
-                subtitle: Text('Technical feasibility stage — not validated for medication use'),
-                trailing: Chip(label: Text('Experimental', style: TextStyle(fontSize: 11))),
-              ),
-              for (final l in kFrameworkLocales.where((x) => !['en', 'hi', 'or'].contains(x)))
-                ListTile(
-                  dense: true,
-                  title: Text(l),
-                  trailing: const Chip(
-                      label: Text('Not validated', style: TextStyle(fontSize: 11))),
-                ),
-              const Padding(
-                padding: EdgeInsets.fromLTRB(16, 4, 16, 14),
-                child: Text(
-                    'The app is built for all 22 scheduled Indian languages and international expansion; a language is only marked validated after native-speaker review and tests. Romanized/keyboard input and code-mixed messages are accepted — unclear clinical meaning always becomes a question, never a guess.'),
-              ),
-            ]),
-          ),
-          const SectionTitle('Voice (on-device only)'),
+          const SectionTitle('Voice'),
           Card(
             child: Padding(
               padding: const EdgeInsets.all(16),
@@ -170,33 +107,62 @@ class _FamilySettingsScreenState extends State<FamilySettingsScreen> {
                 const Row(children: [
                   Icon(Icons.record_voice_over_outlined, color: AppTokens.emerald),
                   SizedBox(width: 8),
-                  Text('Local voice packs',
-                      style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
+                  Text('On-device voice',
+                      style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
                 ]),
                 const SizedBox(height: 8),
-                const Text(
-                    'No validated voice pack is installed in this MOCK build. '
-                    'Fallback is on-screen text + the normal alarm + replay of your own original recording. '
-                    'No cloud voice service is used, and unvalidated model text is never spoken.'),
-                const SizedBox(height: 8),
-                Text('Active profile: ${active['name']}'),
+                Text(
+                  c.tts.supports(c.locale)
+                      ? 'A validated voice pack is ready for ${languageName(c.locale)}.'
+                      : 'No voice pack is installed yet for ${languageName(c.locale)}. '
+                          'Reminders still show as text and ring normally, and your own voice notes can be replayed. '
+                          'No voice is ever sent to the cloud.',
+                  style: const TextStyle(height: 1.45),
+                ),
               ]),
             ),
           ),
-          const SectionTitle('Alarms & permissions'),
+          const SectionTitle('Privacy'),
           Card(
             child: Column(children: [
-              SwitchListTile(
-                title: const Text('Exact alarms allowed'),
-                subtitle: Text(c.exactAlarmAllowed
-                    ? 'Reminders can fire on time.'
-                    : 'System may delay reminders. Allow exact alarms for timing.'),
-                value: c.exactAlarmAllowed,
-                onChanged: (_) => openAppSettings(),
+              const ListTile(
+                leading: Icon(Icons.wifi_off_outlined, color: AppTokens.emerald),
+                title: Text('Demo build — nothing leaves this phone'),
+                subtitle: Text('The simulated assistant runs entirely on-device.'),
+                trailing: Chip(label: Text('Offline', style: TextStyle(fontSize: 11))),
+              ),
+              ListTile(
+                leading: const Icon(Icons.download_outlined),
+                title: const Text('Export this profile'),
+                subtitle: const Text('Sensitive readable copy — explicit action only'),
+                onTap: _export,
+              ),
+              ListTile(
+                leading: const Icon(Icons.delete_forever_outlined, color: AppTokens.danger),
+                title: const Text('Delete active profile',
+                    style: TextStyle(color: AppTokens.danger)),
+                subtitle: const Text('Permanently erases encrypted data for this profile'),
+                onTap: _deleteProfile,
+              ),
+            ]),
+          ),
+          const SectionTitle('Reminders & permissions'),
+          Card(
+            child: Column(children: [
+              ListTile(
+                leading: Icon(
+                    c.exactAlarmAllowed ? Icons.alarm_on_outlined : Icons.alarm_off_outlined,
+                    color: c.exactAlarmAllowed ? AppTokens.emerald : AppTokens.amber),
+                title: Text(c.exactAlarmAllowed
+                    ? 'Exact alarms: allowed'
+                    : 'Exact alarms: off — reminders may be delayed'),
+                subtitle: const Text('Tap to open Android’s exact-alarm settings'),
+                trailing: const Icon(Icons.open_in_new),
+                onTap: _openExactSettings,
               ),
               ListTile(
                 leading: const Icon(Icons.notifications_outlined),
-                title: const Text('Notification permission'),
+                title: const Text('Notifications'),
                 subtitle: const Text('Needed to show reminder alerts'),
                 trailing: const Icon(Icons.open_in_new),
                 onTap: () async {
@@ -205,58 +171,42 @@ class _FamilySettingsScreenState extends State<FamilySettingsScreen> {
               ),
               ListTile(
                 leading: const Icon(Icons.health_and_safety_outlined),
-                title: const Text('Alarm health check'),
-                subtitle: const Text('Re-checks permissions and pending alarms'),
+                title: const Text('Check reminder health'),
+                subtitle: const Text('Re-checks permissions and pending reminders'),
                 trailing: const Icon(Icons.refresh),
                 onTap: c.reconcile,
               ),
             ]),
           ),
-          const SectionTitle('Accessibility'),
+          const SectionTitle('Advanced · diagnostics'),
           Card(
             child: Column(children: [
-              SwitchListTile(
-                title: const Text('Higher contrast'),
-                value: c.highContrast,
-                onChanged: c.setHighContrast,
+              ListTile(
+                title: const Text('Alarm engine state'),
+                subtitle: Text(
+                    'Exact alarms: ${c.exactAlarmAllowed ? 'allowed' : 'not allowed'} • '
+                    '${c.occurrences.where((o) => o['intake'] == null).length} upcoming reminders tracked'),
               ),
-              SwitchListTile(
-                title: const Text('Larger text'),
-                subtitle: const Text('System text up to 200% is always respected'),
-                value: c.largeText,
-                onChanged: c.setLargeText,
+              ListTile(
+                title: const Text('Language coverage'),
+                subtitle: Text(
+                    'Available now: English, हिन्दी (Hindi)\n'
+                    'In testing: ${languageName('or')}\n'
+                    'All 22 scheduled Indian languages are planned; each is enabled only after native-speaker review and tests.'),
               ),
-            ]),
-          ),
-          const SectionTitle('Privacy & data'),
-          Card(
-            child: Column(children: [
               const ListTile(
-                leading: Icon(Icons.wifi_off_outlined),
-                title: Text('Network mode: MOCK_LOCAL'),
-                subtitle: Text('Zero network in this build. Remote AI is off and locked.'),
-                trailing: Chip(label: Text('OFF', style: TextStyle(fontSize: 11))),
-              ),
-              ListTile(
-                leading: const Icon(Icons.download_outlined),
-                title: const Text('Export this profile'),
-                subtitle: const Text('Sensitive plaintext — explicit action only'),
-                onTap: _export,
-              ),
-              ListTile(
-                leading: const Icon(Icons.delete_forever_outlined, color: AppTokens.danger),
-                title: const Text('Delete active profile',
-                    style: TextStyle(color: AppTokens.danger)),
-                onTap: _deleteProfile,
+                title: Text('Build'),
+                subtitle: Text(
+                    'MOCK_LOCAL demo build — simulated AI on-device.\nConnected AI is a separate, owner-authorized step.'),
               ),
             ]),
           ),
           const Padding(
-            padding: EdgeInsets.fromLTRB(20, 16, 20, 0),
+            padding: EdgeInsets.fromLTRB(20, 14, 20, 0),
             child: Text(
-              'Aushadhi AI mock build: simulated AI on-device, encrypted local storage, '
-              'offline reminders. It does not diagnose, prescribe, or verify doses.',
-              style: TextStyle(fontSize: 13),
+              'Aushadhi AI records what you report hearing from your doctor or pharmacist. '
+              'It does not diagnose, prescribe, or verify doses.',
+              style: TextStyle(fontSize: 13, color: AppTokens.inkSoft, height: 1.45),
             ),
           ),
         ],

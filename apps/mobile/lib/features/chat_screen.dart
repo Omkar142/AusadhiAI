@@ -30,7 +30,6 @@ class _ChatScreenState extends State<ChatScreen> {
   final _scroll = ScrollController();
   final _picker = ImagePicker();
   final _recorder = AudioRecorder();
-  final _player = AudioPlayer();
   bool _recording = false;
   int _recSecs = 0;
   Timer? _timer;
@@ -43,7 +42,6 @@ class _ChatScreenState extends State<ChatScreen> {
   void dispose() {
     _timer?.cancel();
     _recorder.dispose();
-    _player.dispose();
     _input.dispose();
     _scroll.dispose();
     super.dispose();
@@ -53,7 +51,10 @@ class _ChatScreenState extends State<ChatScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_scroll.hasClients) {
         _scroll.animateTo(_scroll.position.maxScrollExtent,
-            duration: const Duration(milliseconds: 250), curve: Curves.easeOut);
+            duration: MediaQuery.of(context).disableAnimations
+                ? Duration.zero
+                : const Duration(milliseconds: 300),
+            curve: Curves.easeOut);
       }
     });
   }
@@ -69,15 +70,19 @@ class _ChatScreenState extends State<ChatScreen> {
     _scrollDown();
   }
 
+  void _cancelBusy() {
+    c.cancelPending();
+    if (mounted) setState(() => _busy = false);
+  }
+
   Future<void> _pickPhoto(ImageSource source) async {
     if (_busy) return;
-    final perm = source == ImageSource.camera
-        ? Permission.camera
-        : Permission.photos;
-    final status = await perm.request();
-    if (!status.isGranted && source == ImageSource.camera) {
-      _snack('Camera permission was not granted. You can type instead.');
-      return;
+    if (source == ImageSource.camera) {
+      final status = await Permission.camera.request();
+      if (!status.isGranted) {
+        _snack('Camera permission was not granted. You can type instead.');
+        return;
+      }
     }
     final shot = await _picker.pickImage(source: source, imageQuality: 85);
     if (shot == null) return;
@@ -91,7 +96,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
   Future<void> _toggleRecord() async {
     if (_recording) {
-      await _stopRecording();
+      await _stopRecording(send: true);
       return;
     }
     final status = await Permission.microphone.request();
@@ -111,11 +116,11 @@ class _ChatScreenState extends State<ChatScreen> {
     _timer = Timer.periodic(const Duration(seconds: 1), (_) {
       if (!mounted) return;
       setState(() => _recSecs++);
-      if (_recSecs >= 60) _stopRecording();
+      if (_recSecs >= 60) _stopRecording(send: true);
     });
   }
 
-  Future<void> _stopRecording() async {
+  Future<void> _stopRecording({required bool send}) async {
     _timer?.cancel();
     String? path;
     try {
@@ -123,10 +128,13 @@ class _ChatScreenState extends State<ChatScreen> {
     } catch (_) {
       path = _recPath;
     }
-    if (!mounted) return;
-    setState(() => _recording = false);
+    if (mounted) setState(() => _recording = false);
     final p = path ?? _recPath;
     if (p == null) return;
+    if (!send) {
+      _snack('Recording discarded.');
+      return;
+    }
     final f = File(p);
     if (!await f.exists()) {
       _snack('Recording could not be saved. Please try again.');
@@ -140,19 +148,9 @@ class _ChatScreenState extends State<ChatScreen> {
     _scrollDown();
   }
 
-  Future<void> _playEvidence(String evidenceId) async {
-    final bytes = await c.loadEvidenceBytes(evidenceId);
-    if (bytes == null) {
-      _snack('Original recording unavailable on this device.');
-      return;
-    }
-    await _player.play(BytesSource(Uint8List.fromList(bytes)));
-  }
-
   void _snack(String msg) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(msg)));
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
   }
 
   void _openReview() {
@@ -160,25 +158,47 @@ class _ChatScreenState extends State<ChatScreen> {
         builder: (_) => ReviewScreen(controller: c)));
   }
 
+  Future<void> _speakReadBack() async {
+    final d = c.pendingDraft;
+    if (d == null) return;
+    final text = renderReadBack(d.fields, c.locale).join('. ');
+    final ok = await c.speakApproved(text);
+    if (!ok) {
+      _snack('Voice isn’t available yet in this demo — the text is shown above. '
+          'Your own voice notes can always be replayed.');
+    }
+  }
+
+  String get _greeting {
+    final h = DateTime.now().hour;
+    if (c.locale == 'hi') return h < 12 ? 'सुप्रभात' : h < 17 ? 'नमस्ते' : 'शुभ संध्या';
+    return h < 12 ? 'Good morning' : h < 17 ? 'Hello' : 'Good evening';
+  }
+
   @override
   Widget build(BuildContext context) {
     final locale = c.locale;
     final msgs = c.messages;
+    final profileName = c.profiles
+        .firstWhere((p) => p['id'] == c.activeProfileId,
+            orElse: () => {'name': 'Me'})['name']
+        .toString();
     return Scaffold(
       appBar: AppBar(
-        title: const Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(children: [
-              Text('Aushadhi AI',
-                  style: TextStyle(fontWeight: FontWeight.w800, fontSize: 20)),
-              SizedBox(width: 8),
-              MockBadge(),
+        title: Row(children: [
+          const BrandMark(size: 38),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('$_greeting${profileName.isEmpty ? '' : ', $profileName'}',
+                  style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+                  overflow: TextOverflow.ellipsis),
+              const Text('Your medicine companion',
+                  style: TextStyle(fontSize: 13, color: AppTokens.inkSoft)),
             ]),
-            Text('Snap. Speak. Remember.',
-                style: TextStyle(fontSize: 13, color: AppTokens.emerald)),
-          ],
-        ),
+          ),
+          const MockBadge(),
+        ]),
         actions: [
           IconButton(
             tooltip: locale == 'hi' ? 'समीक्षा करें' : 'Review draft',
@@ -186,136 +206,215 @@ class _ChatScreenState extends State<ChatScreen> {
             icon: Badge(
               isLabelVisible: c.pendingDraft != null && !c.canConfirm,
               label: const Text('!'),
-              child: const Icon(Icons.fact_check_outlined),
+              child: const Icon(Icons.fact_check_outlined, size: 26),
             ),
           ),
         ],
       ),
-      body: Column(
-        children: [
-          Container(
-            margin: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-            decoration: BoxDecoration(
-              color: AppTokens.amber.withValues(alpha: 0.12),
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: AppTokens.amber.withValues(alpha: 0.4)),
-            ),
-            child: Row(children: [
-              const Icon(Icons.science_outlined, size: 18, color: AppTokens.amber),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(mockBanner(locale),
-                    style: const TextStyle(fontSize: 13)),
-              ),
-            ]),
-          ),
-          if (c.pendingDraft != null)
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Material(
-                color: c.canConfirm
-                    ? AppTokens.emerald.withValues(alpha: 0.10)
-                    : AppTokens.amber.withValues(alpha: 0.14),
-                borderRadius: BorderRadius.circular(16),
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(16),
-                  onTap: _openReview,
-                  child: Padding(
-                    padding: const EdgeInsets.all(14),
-                    child: Row(children: [
-                      Icon(c.canConfirm ? Icons.check_circle : Icons.help_outline,
-                          color: c.canConfirm ? AppTokens.emerald : AppTokens.amber),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          c.canConfirm
-                              ? 'Ready to review: ${c.pendingDraft!.fields.medicineLabel ?? ''}'
-                              : 'Draft needs your review — tap to clarify',
-                          style: const TextStyle(fontWeight: FontWeight.w700),
-                        ),
-                      ),
-                      const Icon(Icons.chevron_right),
-                    ]),
-                  ),
+      body: Column(children: [
+        Expanded(
+          child: msgs.isEmpty
+              ? _Welcome(
+                  greeting: _greeting,
+                  onCamera: () => _pickPhoto(ImageSource.camera),
+                  onGallery: () => _pickPhoto(ImageSource.gallery),
+                  onVoice: _toggleRecord,
+                  onSample: () => _input.text = _demoText,
+                  onMissed: () => _input.text = 'I missed a dose today, what should I do?',
+                )
+              : ListView.builder(
+                  controller: _scroll,
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                  itemCount: msgs.length + (_busy ? 1 : 0),
+                  itemBuilder: (context, i) {
+                    if (i >= msgs.length) {
+                      return const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 8),
+                        child: Row(children: [
+                          TypingDots(),
+                          SizedBox(width: 10),
+                          Text('Reading carefully…', style: TextStyle(color: AppTokens.inkSoft)),
+                        ]),
+                      );
+                    }
+                    return _Bubble(
+                      msg: msgs[i],
+                      controller: c,
+                      onOpenReview: _openReview,
+                      onListen: _speakReadBack,
+                      onUnknown: () async {
+                        await c.noteClarificationUnknown();
+                        _scrollDown();
+                      },
+                      onRetry: () async {
+                        setState(() => _busy = true);
+                        await c.retryLastFailed();
+                        if (mounted) setState(() => _busy = false);
+                        _scrollDown();
+                      },
+                    );
+                  },
                 ),
-              ),
+        ),
+        if (_busy && !_recording)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 4),
+            child: TextButton.icon(
+              onPressed: _cancelBusy,
+              icon: const Icon(Icons.cancel_outlined),
+              label: const Text('Cancel'),
             ),
-          Expanded(
-            child: msgs.isEmpty
-                ? _EmptyState(onDemo: () => _input.text = _demoText)
-                : ListView.builder(
-                    controller: _scroll,
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                    itemCount: msgs.length,
-                    itemBuilder: (context, i) =>
-                        _Bubble(msg: msgs[i], controller: c, onPlay: _playEvidence),
-                  ),
           ),
-          if (_busy)
-            const Padding(
-              padding: EdgeInsets.all(8),
-              child: Row(mainAxisSize: MainAxisSize.min, children: [
-                SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2)),
-                SizedBox(width: 10),
-                Text('Working on this device…'),
-              ]),
-            ),
-          _Composer(
-            controller: _input,
-            recording: _recording,
-            recSecs: _recSecs,
-            onSend: _sendText,
-            onCamera: () => _pickPhoto(ImageSource.camera),
-            onGallery: () => _pickPhoto(ImageSource.gallery),
-            onMic: _toggleRecord,
-          ),
-        ],
-      ),
+        _Composer(
+          controller: _input,
+          recording: _recording,
+          recSecs: _recSecs,
+          onSend: _sendText,
+          onCamera: () => _pickPhoto(ImageSource.camera),
+          onGallery: () => _pickPhoto(ImageSource.gallery),
+          onMic: _toggleRecord,
+          onCancelRec: () => _stopRecording(send: false),
+        ),
+      ]),
     );
   }
 }
 
-class _EmptyState extends StatelessWidget {
-  const _EmptyState({required this.onDemo});
-  final VoidCallback onDemo;
+class _Welcome extends StatelessWidget {
+  const _Welcome({
+    required this.greeting,
+    required this.onCamera,
+    required this.onGallery,
+    required this.onVoice,
+    required this.onSample,
+    required this.onMissed,
+  });
+  final String greeting;
+  final VoidCallback onCamera, onGallery, onVoice, onSample, onMissed;
+
   @override
-  Widget build(BuildContext context) => Center(
-        child: Padding(
-          padding: const EdgeInsets.all(28),
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            const Icon(Icons.chat_bubble_outline_rounded,
-                size: 56, color: AppTokens.emerald),
-            const SizedBox(height: 16),
-            const Text('Tell me what you were told to take',
-                textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
-            const SizedBox(height: 8),
-            const Text(
-              'Type it, snap the strip, or record a voice note. '
-              'I’ll show everything back for your confirmation before saving — and I never guess a dose.',
-              textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 15, height: 1.45),
-            ),
-            const SizedBox(height: 18),
-            OutlinedButton.icon(
-              onPressed: onDemo,
-              icon: const Icon(Icons.auto_awesome_outlined),
+  Widget build(BuildContext context) => ListView(
+        padding: const EdgeInsets.fromLTRB(22, 26, 22, 16),
+        children: [
+          Text(greeting,
+              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: AppTokens.emerald)),
+          const SizedBox(height: 6),
+          const Text('What did the doctor or pharmacist tell you\nto take?',
+              style: TextStyle(fontSize: 25, fontWeight: FontWeight.w900, height: 1.2, letterSpacing: -0.3)),
+          const SizedBox(height: 10),
+          const Text(
+            'Tell me in your own words — by photo, voice, or text. '
+            'I’ll read it back and you confirm before anything is saved. I never guess a dose.',
+            style: TextStyle(fontSize: 15.5, height: 1.5, color: AppTokens.inkSoft),
+          ),
+          const SizedBox(height: 20),
+          _ActionTile(
+              icon: Icons.photo_camera_outlined,
+              tint: const Color(0xFFE7F4EE),
+              title: 'Snap the medicine strip',
+              body: 'Keep your own photo as proof of what was handed to you',
+              onTap: onCamera),
+          _ActionTile(
+              icon: Icons.mic_none_rounded,
+              tint: const Color(0xFFFFF1DC),
+              title: 'Send a voice note',
+              body: 'Just like WhatsApp — say it naturally',
+              onTap: onVoice),
+          _ActionTile(
+              icon: Icons.photo_library_outlined,
+              tint: const Color(0xFFEAF0FE),
+              title: 'Choose a photo',
+              body: 'From your gallery, saved privately on this phone',
+              onTap: onGallery),
+          const SizedBox(height: 16),
+          const Text('Quick starts',
+              style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+          const SizedBox(height: 10),
+          Wrap(spacing: 10, runSpacing: 10, children: [
+            ActionChip(
+              avatar: const Icon(Icons.auto_awesome_outlined, size: 18, color: AppTokens.emerald),
               label: const Text('Try a sample instruction'),
+              onPressed: onSample,
+            ),
+            ActionChip(
+              avatar: const Icon(Icons.help_outline_rounded, size: 18, color: AppTokens.amber),
+              label: const Text('I missed a dose'),
+              onPressed: onMissed,
             ),
           ]),
+          const SizedBox(height: 22),
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: AppTokens.amber.withValues(alpha: 0.10),
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(color: AppTokens.amber.withValues(alpha: 0.35)),
+            ),
+            child: const Row(children: [
+              Icon(Icons.shield_outlined, color: AppTokens.amber),
+              SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  'Demo build: the assistant here is simulated on-device to show the experience. '
+                  'Nothing you add is sent anywhere.',
+                  style: TextStyle(fontSize: 13.5, height: 1.4),
+                ),
+              ),
+            ]),
+          ),
+        ],
+      );
+}
+
+class _ActionTile extends StatelessWidget {
+  const _ActionTile(
+      {required this.icon, required this.tint, required this.title, required this.body, required this.onTap});
+  final IconData icon;
+  final Color tint;
+  final String title;
+  final String body;
+  final VoidCallback onTap;
+  @override
+  Widget build(BuildContext context) => Card(
+        margin: const EdgeInsets.symmetric(vertical: 6),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(24),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Row(children: [
+              Container(
+                width: 52,
+                height: 52,
+                decoration: BoxDecoration(color: tint, borderRadius: BorderRadius.circular(16)),
+                child: Icon(icon, size: 26, color: AppTokens.emeraldDeep),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(title, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16.5)),
+                  Text(body, style: const TextStyle(color: AppTokens.inkSoft, fontSize: 14)),
+                ]),
+              ),
+              const Icon(Icons.arrow_forward_ios_rounded, size: 18, color: AppTokens.inkSoft),
+            ]),
+          ),
         ),
       );
 }
 
 class _Bubble extends StatelessWidget {
-  const _Bubble({required this.msg, required this.controller, required this.onPlay});
+  const _Bubble({
+    required this.msg,
+    required this.controller,
+    required this.onOpenReview,
+    required this.onListen,
+    required this.onUnknown,
+    required this.onRetry,
+  });
   final Map<String, dynamic> msg;
   final AppController controller;
-  final void Function(String evidenceId) onPlay;
+  final VoidCallback onOpenReview, onListen, onUnknown, onRetry;
 
   @override
   Widget build(BuildContext context) {
@@ -323,66 +422,326 @@ class _Bubble extends StatelessWidget {
     final kind = (msg['kind'] ?? 'text').toString();
     final text = (msg['text'] ?? '').toString();
     final evidenceId = msg['evidence_id']?.toString();
-    final align = isUser ? CrossAxisAlignment.end : CrossAxisAlignment.start;
-    final panel = isUser
-        ? AppTokens.emerald
-        : Theme.of(context).cardColor;
-    final fg = isUser ? Colors.white : Theme.of(context).colorScheme.onSurface;
-    return Column(crossAxisAlignment: align, children: [
-      Container(
-        constraints: BoxConstraints(
-            maxWidth: MediaQuery.sizeOf(context).width * 0.82),
-        margin: const EdgeInsets.symmetric(vertical: 4),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+
+    if (!isUser && kind == 'review' && controller.pendingDraft != null) {
+      return _ConfirmCard(
+        draft: controller.pendingDraft!,
+        locale: controller.locale,
+        onReview: onOpenReview,
+        onListen: onListen,
+        onConfirm: () async {
+          final ok = await controller.confirmAndSave();
+          if (context.mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                content: Text(ok
+                    ? 'Saved privately — reminders are set on this device.'
+                    : 'Not saved yet — please complete the review.')));
+          }
+        },
+      );
+    }
+
+    final isAlert = kind == 'urgent' || kind == 'missed_dose';
+    return Align(
+      alignment: isUser ? Alignment.centerRight : Alignment.centerLeft,
+      child: Container(
+        constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * 0.86),
+        margin: const EdgeInsets.symmetric(vertical: 5),
+        padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 11),
         decoration: BoxDecoration(
-          color: panel,
+          gradient: isUser
+              ? const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight,
+                  colors: [Color(0xFF12876A), Color(0xFF0B5C45)])
+              : null,
+          color: isUser
+              ? null
+              : isAlert
+                  ? AppTokens.amber.withValues(alpha: 0.12)
+                  : Theme.of(context).cardColor,
           borderRadius: BorderRadius.only(
-            topLeft: const Radius.circular(20),
-            topRight: const Radius.circular(20),
-            bottomLeft:
-                Radius.circular(isUser ? 20 : 6),
-            bottomRight:
-                Radius.circular(isUser ? 6 : 20),
+            topLeft: const Radius.circular(22),
+            topRight: const Radius.circular(22),
+            bottomLeft: Radius.circular(isUser ? 22 : 7),
+            bottomRight: Radius.circular(isUser ? 7 : 22),
           ),
           border: isUser
               ? null
               : Border.all(
-                  color: AppTokens.emerald.withValues(alpha: 0.18)),
+                  color: isAlert
+                      ? AppTokens.amber.withValues(alpha: 0.5)
+                      : AppTokens.emerald.withValues(alpha: 0.14)),
         ),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           if (kind == 'photo' && evidenceId != null)
-            const Padding(
-              padding: EdgeInsets.only(bottom: 6),
-              child: Row(children: [
-                Icon(Icons.photo_outlined, size: 18),
-                SizedBox(width: 6),
-                Text('Photo saved privately', style: TextStyle(fontSize: 12)),
-              ]),
-            ),
-          if (kind == 'audio' && evidenceId != null) ...[
-            Row(children: [
-              IconButton(
-                tooltip: 'Play original recording',
-                onPressed: () => onPlay(evidenceId),
-                icon: const Icon(Icons.play_circle_fill, size: 34),
-                color: fg,
+            _PhotoThumb(controller: controller, evidenceId: evidenceId),
+          if (kind == 'audio' && evidenceId != null)
+            _VoiceBubble(controller: controller, evidenceId: evidenceId),
+          if (text.isNotEmpty)
+            Text(text,
+                style: TextStyle(
+                    color: isUser ? Colors.white : null, fontSize: 15.5, height: 1.42)),
+          if (!isUser && kind == 'clarify') ...[
+            const SizedBox(height: 8),
+            Wrap(spacing: 8, children: [
+              FilledButton.tonalIcon(
+                onPressed: onOpenReview,
+                icon: const Icon(Icons.fact_check_outlined),
+                label: const Text('Review & complete'),
+                style: FilledButton.styleFrom(minimumSize: const Size(48, 48)),
               ),
-              const Expanded(
-                child: Text('Original recording (not medical advice)',
-                    style: TextStyle(fontSize: 12)),
+              OutlinedButton.icon(
+                onPressed: onUnknown,
+                icon: const Icon(Icons.help_outline),
+                label: const Text('I don’t know'),
+                style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48)),
               ),
             ]),
           ],
-          Text(text, style: TextStyle(color: fg, fontSize: 15, height: 1.4)),
-          if (!isUser)
-            const Padding(
-              padding: EdgeInsets.only(top: 6),
-              child: Text('Simulated AI • MOCK',
-                  style: TextStyle(fontSize: 11, color: AppTokens.amber)),
+          if (!isUser && kind == 'error')
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: FilledButton.tonalIcon(
+                onPressed: onRetry,
+                icon: const Icon(Icons.refresh_rounded),
+                label: const Text('Retry'),
+                style: FilledButton.styleFrom(minimumSize: const Size(48, 48)),
+              ),
             ),
         ]),
       ),
-    ]);
+    );
+  }
+}
+
+class _ConfirmCard extends StatelessWidget {
+  const _ConfirmCard({
+    required this.draft,
+    required this.locale,
+    required this.onReview,
+    required this.onListen,
+    required this.onConfirm,
+  });
+  final ProposalDraft draft;
+  final String locale;
+  final VoidCallback onReview, onListen, onConfirm;
+
+  @override
+  Widget build(BuildContext context) {
+    final f = draft.fields;
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: Container(
+        constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * 0.92),
+        margin: const EdgeInsets.symmetric(vertical: 6),
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: Theme.of(context).cardColor,
+          borderRadius: BorderRadius.circular(24),
+          border: Border.all(color: AppTokens.emerald.withValues(alpha: 0.30), width: 1.4),
+        ),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              decoration: BoxDecoration(
+                  color: AppTokens.mint, borderRadius: BorderRadius.circular(16)),
+              child: Text(locale == 'hi' ? 'पुष्टि करें' : 'YOUR CONFIRMATION',
+                  style: const TextStyle(
+                      fontSize: 11.5, fontWeight: FontWeight.w800, color: AppTokens.emeraldDeep, letterSpacing: 0.6)),
+            ),
+            const Spacer(),
+            IconButton(
+              tooltip: 'Listen',
+              onPressed: onListen,
+              icon: const Icon(Icons.volume_up_outlined, color: AppTokens.emerald),
+            ),
+          ]),
+          const SizedBox(height: 8),
+          Text(f.medicineLabel ?? 'Medicine',
+              style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900)),
+          if (f.printedStrength != null)
+            Text('Printed strength: ${f.printedStrength}',
+                style: const TextStyle(color: AppTokens.inkSoft)),
+          const SizedBox(height: 10),
+          for (final a in f.administrations)
+            Container(
+              width: double.infinity,
+              margin: const EdgeInsets.only(bottom: 8),
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                  color: AppTokens.mintSoft, borderRadius: BorderRadius.circular(16)),
+              child: Row(children: [
+                const Icon(Icons.schedule_rounded, color: AppTokens.emerald),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    '${doseSummary(a.doseQuantity, a.doseUnit, a.route, a.mealRelation == MealRelation.unknown ? null : mealToJson(a.mealRelation), locale)}'
+                    '${a.alertLocalTime != null ? ' • ${a.alertLocalTime}' : ''}',
+                    style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w600),
+                  ),
+                ),
+              ]),
+            ),
+          Text(recurrenceText(f, locale),
+              style: const TextStyle(color: AppTokens.inkSoft, fontSize: 14.5)),
+          const SizedBox(height: 14),
+          Row(children: [
+            Expanded(
+              child: FilledButton.icon(
+                onPressed: onConfirm,
+                icon: const Icon(Icons.check),
+                label: const Text('Yes, save it'),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: OutlinedButton.icon(
+                onPressed: onReview,
+                icon: const Icon(Icons.edit_outlined),
+                label: const Text('Correct'),
+              ),
+            ),
+          ]),
+        ]),
+      ),
+    );
+  }
+}
+
+class _PhotoThumb extends StatelessWidget {
+  const _PhotoThumb({required this.controller, required this.evidenceId});
+  final AppController controller;
+  final String evidenceId;
+  @override
+  Widget build(BuildContext context) => FutureBuilder<List<int>?>(
+        future: controller.loadEvidenceBytes(evidenceId),
+        builder: (context, snap) {
+          final bytes = snap.data;
+          return Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(16),
+              child: bytes == null
+                  ? Container(
+                      height: 110,
+                      width: 180,
+                      color: Colors.black.withValues(alpha: 0.18),
+                      child: const Center(
+                          child: Icon(Icons.photo_outlined, color: Colors.white70, size: 36)),
+                    )
+                  : Image.memory(Uint8List.fromList(bytes),
+                      height: 150, width: 220, fit: BoxFit.cover),
+            ),
+          );
+        },
+      );
+}
+
+class _VoiceBubble extends StatefulWidget {
+  const _VoiceBubble({required this.controller, required this.evidenceId});
+  final AppController controller;
+  final String evidenceId;
+  @override
+  State<_VoiceBubble> createState() => _VoiceBubbleState();
+}
+
+class _VoiceBubbleState extends State<_VoiceBubble> {
+  final _player = AudioPlayer();
+  bool _playing = false;
+  bool _loaded = false;
+  Duration _pos = Duration.zero;
+  Duration _dur = Duration.zero;
+  StreamSubscription<Duration>? _posSub;
+  StreamSubscription<Duration>? _durSub;
+  StreamSubscription<void>? _doneSub;
+
+  @override
+  void initState() {
+    super.initState();
+    _posSub = _player.onPositionChanged.listen((d) {
+      if (mounted) setState(() => _pos = d);
+    });
+    _durSub = _player.onDurationChanged.listen((d) {
+      if (mounted) setState(() => _dur = d);
+    });
+    _doneSub = _player.onPlayerComplete.listen((_) {
+      if (mounted) {
+        setState(() {
+          _playing = false;
+          _pos = Duration.zero;
+        });
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _posSub?.cancel();
+    _durSub?.cancel();
+    _doneSub?.cancel();
+    _player.dispose();
+    super.dispose();
+  }
+
+  String _fmt(Duration d) =>
+      '${d.inMinutes}:${(d.inSeconds % 60).toString().padLeft(2, '0')}';
+
+  Future<void> _toggle() async {
+    if (_playing) {
+      await _player.pause();
+      if (mounted) setState(() => _playing = false);
+      return;
+    }
+    if (!_loaded) {
+      final bytes = await widget.controller.loadEvidenceBytes(widget.evidenceId);
+      if (bytes == null) return;
+      await _player.play(BytesSource(Uint8List.fromList(bytes)));
+      _loaded = true;
+    } else {
+      await _player.resume();
+    }
+    if (mounted) setState(() => _playing = true);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final progress = _dur.inMilliseconds > 0
+        ? (_pos.inMilliseconds / _dur.inMilliseconds).clamp(0.0, 1.0)
+        : 0.0;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Row(children: [
+        IconButton.filled(
+          onPressed: _toggle,
+          icon: Icon(_playing ? Icons.pause : Icons.play_arrow_rounded, size: 26),
+          style: IconButton.styleFrom(
+              backgroundColor: Colors.white.withValues(alpha: 0.22),
+              foregroundColor: Colors.white,
+              fixedSize: const Size(48, 48)),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            WaveformBars(seed: widget.evidenceId, color: Colors.white),
+            const SizedBox(height: 4),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(3),
+              child: LinearProgressIndicator(
+                value: progress,
+                minHeight: 4,
+                backgroundColor: Colors.white.withValues(alpha: 0.25),
+                valueColor: const AlwaysStoppedAnimation(Colors.white),
+              ),
+            ),
+            const SizedBox(height: 3),
+            Text(
+              '${_fmt(_pos)} / ${_dur == Duration.zero ? 'Original recording' : _fmt(_dur)}',
+              style: const TextStyle(fontSize: 11.5, color: Colors.white70),
+            ),
+          ]),
+        ),
+      ]),
+    );
   }
 }
 
@@ -395,14 +754,12 @@ class _Composer extends StatelessWidget {
     required this.onCamera,
     required this.onGallery,
     required this.onMic,
+    required this.onCancelRec,
   });
   final TextEditingController controller;
   final bool recording;
   final int recSecs;
-  final VoidCallback onSend;
-  final VoidCallback onCamera;
-  final VoidCallback onGallery;
-  final VoidCallback onMic;
+  final VoidCallback onSend, onCamera, onGallery, onMic, onCancelRec;
 
   @override
   Widget build(BuildContext context) {
@@ -410,12 +767,18 @@ class _Composer extends StatelessWidget {
     return SafeArea(
       top: false,
       child: Container(
-        padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
+        margin: const EdgeInsets.fromLTRB(12, 6, 12, 10),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
         decoration: BoxDecoration(
           color: theme.colorScheme.surface,
-          border: Border(
-              top: BorderSide(
-                  color: AppTokens.emerald.withValues(alpha: 0.15))),
+          borderRadius: BorderRadius.circular(32),
+          border: Border.all(color: AppTokens.emerald.withValues(alpha: 0.18)),
+          boxShadow: [
+            BoxShadow(
+                color: Colors.black.withValues(alpha: 0.06),
+                blurRadius: 16,
+                offset: const Offset(0, 6)),
+          ],
         ),
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           if (recording)
@@ -424,19 +787,25 @@ class _Composer extends StatelessWidget {
               child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
                 const Icon(Icons.circle, color: Colors.red, size: 12),
                 const SizedBox(width: 8),
-                Text('Recording… 0:${recSecs.toString().padLeft(2, '0')}  (tap mic to stop)',
-                    style: const TextStyle(fontWeight: FontWeight.w700)),
+                Text('Recording 0:${recSecs.toString().padLeft(2, '0')}',
+                    style: const TextStyle(fontWeight: FontWeight.w800)),
+                const SizedBox(width: 12),
+                TextButton.icon(
+                  onPressed: onCancelRec,
+                  icon: const Icon(Icons.delete_outline),
+                  label: const Text('Discard'),
+                ),
               ]),
             ),
           Row(children: [
             IconButton(
                 tooltip: 'Take photo',
                 onPressed: onCamera,
-                icon: const Icon(Icons.photo_camera_outlined)),
+                icon: const Icon(Icons.photo_camera_outlined, size: 26)),
             IconButton(
                 tooltip: 'Choose photo',
                 onPressed: onGallery,
-                icon: const Icon(Icons.attach_file_rounded)),
+                icon: const Icon(Icons.attach_file_rounded, size: 24)),
             Expanded(
               child: TextField(
                 controller: controller,
@@ -444,21 +813,22 @@ class _Composer extends StatelessWidget {
                 maxLines: 4,
                 textInputAction: TextInputAction.send,
                 onSubmitted: (_) => onSend(),
+                style: const TextStyle(fontSize: 16),
                 decoration: InputDecoration(
-                  hintText: recording
-                      ? 'Recording…'
-                      : 'Type what you were told…',
+                  hintText: recording ? 'Recording…' : 'Message your companion…',
+                  filled: false,
+                  border: InputBorder.none,
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 6),
                 ),
               ),
             ),
-            const SizedBox(width: 4),
             recording
                 ? FilledButton(
                     onPressed: onMic,
                     style: FilledButton.styleFrom(
                         backgroundColor: Colors.red,
                         shape: const CircleBorder(),
-                        padding: const EdgeInsets.all(14)),
+                        padding: const EdgeInsets.all(13)),
                     child: const Icon(Icons.stop),
                   )
                 : ValueListenableBuilder<TextEditingValue>(
@@ -468,13 +838,13 @@ class _Composer extends StatelessWidget {
                             tooltip: 'Record voice note',
                             onPressed: onMic,
                             icon: const Icon(Icons.mic_none_rounded,
-                                color: AppTokens.emerald),
+                                color: AppTokens.emerald, size: 27),
                           )
                         : FilledButton(
                             onPressed: onSend,
                             style: FilledButton.styleFrom(
                                 shape: const CircleBorder(),
-                                padding: const EdgeInsets.all(14)),
+                                padding: const EdgeInsets.all(13)),
                             child: const Icon(Icons.arrow_upward_rounded),
                           ),
                   ),
@@ -484,6 +854,3 @@ class _Composer extends StatelessWidget {
     );
   }
 }
-
-/// Re-exported type used by review navigation typing.
-typedef DraftFieldsAlias = DraftFields;

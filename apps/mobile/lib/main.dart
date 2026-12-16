@@ -17,10 +17,10 @@ import 'data/vault.dart';
 import 'domain/mock_ai_provider.dart';
 import 'features/chat_screen.dart';
 import 'features/design.dart';
+import 'features/family_screen.dart';
 import 'features/medicines_screen.dart';
 import 'features/onboarding_screen.dart';
 import 'features/routine_screen.dart';
-import 'features/settings_screen.dart';
 import 'platform/alarm_scheduler.dart';
 
 class _FileByteStore implements ByteStore {
@@ -200,7 +200,7 @@ class _ShellState extends State<_Shell> {
       ChatScreen(controller: c),
       MedicinesScreen(controller: c),
       RoutineScreen(controller: c),
-      FamilySettingsScreen(controller: c),
+      FamilyScreen(controller: c),
     ];
     return Scaffold(
       body: IndexedStack(index: _index, children: screens),

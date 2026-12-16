@@ -26,6 +26,13 @@ class _ReviewScreenState extends State<ReviewScreen> {
     _syncFromDraft();
   }
 
+  @override
+  void dispose() {
+    _name.dispose();
+    _strength.dispose();
+    super.dispose();
+  }
+
   void _syncFromDraft() {
     final d = c.pendingDraft;
     if (d == null) return;
@@ -34,26 +41,22 @@ class _ReviewScreenState extends State<ReviewScreen> {
     _initialized = true;
   }
 
-  /// Rebuild draft with a patient_correction provenance row for [field].
   ProposalDraft _withProv(ProposalDraft draft, String field, String excerpt) {
-    final prov = draft.provenance
-        .where((p) => p.field != field)
-        .toList();
-    prov.add(c.correctionProv(field, excerpt));
+    final prov = draft.provenance.where((p) => p.field != field).toList();
+    if (excerpt.isNotEmpty) prov.add(c.correctionProv(field, excerpt));
     return ProposalDraft(
       fields: draft.fields,
       provenance: prov,
       identityStatus: draft.identityStatus == 'unknown' && excerpt.isNotEmpty
           ? 'patient_reported'
           : draft.identityStatus,
-      missingFields: draft.missingFields
-          .where((f) => f != field)
-          .toList(),
+      missingFields: draft.missingFields.where((f) => f != field).toList(),
       conflicts: draft.conflicts,
     );
   }
 
-  void _apply(ProposalDraft Function(ProposalDraft) edit, String field, String excerpt) {
+  void _apply(
+      ProposalDraft Function(ProposalDraft) edit, String field, String excerpt) {
     final cur = c.pendingDraft;
     if (cur == null) return;
     var next = edit(cur);
@@ -62,7 +65,8 @@ class _ReviewScreenState extends State<ReviewScreen> {
     setState(() {});
   }
 
-  ProposalDraft _editFields(ProposalDraft d, DraftFields Function(DraftFields) f) =>
+  ProposalDraft _editFields(
+          ProposalDraft d, DraftFields Function(DraftFields) f) =>
       ProposalDraft(
         fields: f(d.fields),
         provenance: d.provenance,
@@ -71,22 +75,22 @@ class _ReviewScreenState extends State<ReviewScreen> {
         conflicts: d.conflicts,
       );
 
-  ProposalDraft _editSlot(
-      ProposalDraft d, String slotRef, AdministrationSlot Function(AdministrationSlot) f) {
-    final slots = d.fields.administrations
-        .map((a) => a.slotRef == slotRef ? f(a) : a)
-        .toList();
+  ProposalDraft _editSlot(ProposalDraft d, String slotRef,
+      AdministrationSlot Function(AdministrationSlot) f) {
+    final slots =
+        d.fields.administrations.map((a) => a.slotRef == slotRef ? f(a) : a).toList();
     return _editFields(d, (fields) => fields.copyWith(administrations: slots));
   }
 
   Future<void> _pickTime(AdministrationSlot slot) async {
-    final now = TimeOfDay.now();
-    final t = await showTimePicker(context: context, initialTime: now);
+    final t = await showTimePicker(context: context, initialTime: TimeOfDay.now());
     if (t == null) return;
     final hhmm =
         '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
-    _apply((d) => _editSlot(d, slot.slotRef, (a) => a.copyWith(alertLocalTime: hhmm)),
-        'administrations.${slot.slotRef}.alert_local_time', hhmm);
+    _apply(
+        (d) => _editSlot(d, slot.slotRef, (a) => a.copyWith(alertLocalTime: hhmm)),
+        'administrations.${slot.slotRef}.alert_local_time',
+        hhmm);
   }
 
   Future<void> _pickDate(bool isStart) async {
@@ -96,7 +100,10 @@ class _ReviewScreenState extends State<ReviewScreen> {
             (isStart ? cur.fields.startDate : cur.fields.endDate) ?? '') ??
         DateTime.now();
     final picked = await showDatePicker(
-        context: context, initialDate: initial, firstDate: DateTime(2000), lastDate: DateTime(2100));
+        context: context,
+        initialDate: initial,
+        firstDate: DateTime(2000),
+        lastDate: DateTime(2100));
     if (picked == null) return;
     final s = DateFormat('yyyy-MM-dd').format(picked);
     _apply(
@@ -118,8 +125,10 @@ class _ReviewScreenState extends State<ReviewScreen> {
         body: const Center(
           child: Padding(
             padding: EdgeInsets.all(24),
-            child: Text('No draft to review yet.\nSend a message, photo, or voice note in Chat first.',
-                textAlign: TextAlign.center, style: TextStyle(fontSize: 16)),
+            child: Text(
+                'Nothing to review yet.\nSend a message, photo, or voice note in Chat first.',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 16)),
           ),
         ),
       );
@@ -132,223 +141,276 @@ class _ReviewScreenState extends State<ReviewScreen> {
         title: const Text('Review before saving'),
         actions: const [Padding(padding: EdgeInsets.only(right: 12), child: MockBadge())],
       ),
-      body: ListView(
-        padding: const EdgeInsets.only(bottom: 24),
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
-            child: Text(
-              locale == 'hi'
-                  ? 'केवल वही दिखाया गया है जो बताया गया था। अनुमान नहीं लगाया गया।'
-                  : 'Only what was reported is shown. Nothing has been guessed.',
-              style: const TextStyle(fontSize: 15),
-            ),
-          ),
-          const SectionTitle('Medicine'),
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(children: [
-                TextField(
-                  controller: _name,
-                  decoration: const InputDecoration(
-                      labelText: 'Medicine name (as reported)',
-                      prefixIcon: Icon(Icons.medication_outlined)),
-                  onChanged: (v) => _apply(
-                      (d) => _editFields(d, (x) => x.copyWith(medicineLabel: v.trim())),
-                      'medicine_label', v.trim()),
+      body: Column(children: [
+        Expanded(
+          child: ListView(
+            padding: const EdgeInsets.only(bottom: 16),
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 6, 20, 0),
+                child: Text(
+                  locale == 'hi'
+                      ? 'केवल वही दिखाया गया है जो बताया गया था। अनुमान नहीं लगाया गया — जो छूटा है, वह नीचे पूछा जाएगा।'
+                      : 'Only what was reported is shown. Nothing has been guessed — anything missing is asked below.',
+                  style: const TextStyle(fontSize: 15, height: 1.45),
                 ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: _strength,
-                  decoration: const InputDecoration(
-                      labelText: 'Printed strength if on the strip (optional)',
-                      prefixIcon: Icon(Icons.label_outline)),
-                  onChanged: (v) => _apply(
-                      (d) => _editFields(d, (x) => x.copyWith(printedStrength: v.trim())),
-                      'printed_strength', v.trim()),
-                ),
-                if (f.printedStrength != null)
-                  const Padding(
-                    padding: EdgeInsets.only(top: 8),
-                    child: Align(
-                      alignment: Alignment.centerLeft,
-                      child: Text('Printed strength is not a dose — dose is set per dose below.',
-                          style: TextStyle(fontSize: 13, color: AppTokens.amber)),
-                    ),
-                  ),
-              ]),
-            ),
-          ),
-          SectionTitle(locale == 'hi' ? 'प्रत्येक खुराक' : 'Each dose'),
-          for (final slot in f.administrations) _SlotCard(
-            slot: slot,
-            onChanged: (updated, field, excerpt) =>
-                _apply((d) => _editSlot(d, slot.slotRef, (_) => updated), field, excerpt),
-            onPickTime: () => _pickTime(slot),
-          ),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: Padding(
-              padding: const EdgeInsets.only(left: 16),
-              child: TextButton.icon(
-                onPressed: () {
-                  final ref = 'slot${f.administrations.length + 1}';
-                  _apply(
-                      (d) => _editFields(
-                          d,
-                          (x) => x.copyWith(administrations: [
-                                ...x.administrations,
-                                AdministrationSlot(
-                                    slotRef: ref,
-                                    evidenceIds: d.provenance.isNotEmpty
-                                        ? [d.provenance.first.evidenceId]
-                                        : const []),
-                              ])),
-                      'administrations.$ref.dose_quantity',
-                      '');
-                },
-                icon: const Icon(Icons.add),
-                label: const Text('Add another dose time'),
               ),
-            ),
-          ),
-          const SectionTitle('Repeat pattern'),
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                DropdownButtonFormField<RecurrenceKind>(
-                  initialValue: f.recurrence == RecurrenceKind.unknown
-                      ? null
-                      : f.recurrence,
-                  hint: const Text('How does it repeat? (only if reported)'),
-                  items: const [
-                    DropdownMenuItem(value: RecurrenceKind.daily, child: Text('Every day')),
-                    DropdownMenuItem(value: RecurrenceKind.weekdays, child: Text('Selected weekdays')),
-                    DropdownMenuItem(value: RecurrenceKind.everyNdays, child: Text('Every N days')),
-                    DropdownMenuItem(value: RecurrenceKind.once, child: Text('One time only')),
-                    DropdownMenuItem(value: RecurrenceKind.unsupported, child: Text('Other pattern (keep as draft)')),
-                  ],
-                  onChanged: (v) {
-                    if (v == null) return;
-                    _apply(
-                        (d) => _editFields(d, (x) => x.copyWith(recurrence: v)),
-                        'recurrence_kind', recurrenceToJson(v));
-                  },
+              const SectionTitle('Medicine'),
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(children: [
+                    TextField(
+                      controller: _name,
+                      decoration: const InputDecoration(
+                          labelText: 'Medicine name (as reported)',
+                          prefixIcon: Icon(Icons.medication_outlined)),
+                      onChanged: (v) => _apply(
+                          (d) => _editFields(
+                              d, (x) => x.copyWith(medicineLabel: v.trim())),
+                          'medicine_label',
+                          v.trim()),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: _strength,
+                      decoration: const InputDecoration(
+                          labelText: 'Printed strength on the strip (optional)',
+                          prefixIcon: Icon(Icons.label_outline)),
+                      onChanged: (v) => _apply(
+                          (d) => _editFields(
+                              d, (x) => x.copyWith(printedStrength: v.trim())),
+                          'printed_strength',
+                          v.trim()),
+                    ),
+                    if (f.printedStrength != null && f.printedStrength!.isNotEmpty)
+                      const Padding(
+                        padding: EdgeInsets.only(top: 8),
+                        child: Align(
+                          alignment: Alignment.centerLeft,
+                          child: Text(
+                              'Printed strength is not a dose — each dose below is set separately.',
+                              style: TextStyle(fontSize: 13, color: AppTokens.amber)),
+                        ),
+                      ),
+                  ]),
                 ),
-                if (f.recurrence == RecurrenceKind.weekdays) ...[
-                  const SizedBox(height: 12),
-                  Wrap(
-                    spacing: 8,
-                    children: ['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU'].map((day) {
-                      final selected = (f.weekdays ?? []).contains(day);
-                      return FilterChip(
-                        label: Text(day),
-                        selected: selected,
-                        onSelected: (sel) {
-                          final days = {...(f.weekdays ?? [])};
-                          sel ? days.add(day) : days.remove(day);
-                          final sorted = ['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU']
-                              .where(days.contains)
-                              .toList();
-                          _apply(
-                              (d) => _editFields(d, (x) => x.copyWith(weekdays: sorted)),
-                              'weekdays', sorted.join(','));
-                        },
-                      );
-                    }).toList(),
-                  ),
-                ],
-                if (f.recurrence == RecurrenceKind.everyNdays) ...[
-                  const SizedBox(height: 12),
-                  TextFormField(
-                    initialValue: f.intervalDays?.toString() ?? '',
-                    keyboardType: TextInputType.number,
-                    decoration: const InputDecoration(labelText: 'Repeat every N days'),
-                    onChanged: (v) {
-                      final n = int.tryParse(v);
-                      if (n != null) {
-                        _apply((d) => _editFields(d, (x) => x.copyWith(intervalDays: n)),
-                            'interval_days', 'every $n days');
-                      }
+              ),
+              const SectionHeader('Each dose'),
+              for (final slot in f.administrations)
+                _SlotCard(
+                  slot: slot,
+                  onChanged: (updated, field, excerpt) =>
+                      _apply((d) => _editSlot(d, slot.slotRef, (_) => updated),
+                          field, excerpt),
+                  onPickTime: () => _pickTime(slot),
+                ),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: Padding(
+                  padding: const EdgeInsets.only(left: 16),
+                  child: TextButton.icon(
+                    onPressed: () {
+                      final ref = 'slot${f.administrations.length + 1}';
+                      _apply(
+                          (d) => _editFields(
+                              d,
+                              (x) => x.copyWith(administrations: [
+                                    ...x.administrations,
+                                    AdministrationSlot(
+                                        slotRef: ref,
+                                        evidenceIds: d.provenance.isNotEmpty
+                                            ? [d.provenance.first.evidenceId]
+                                            : const []),
+                                  ])),
+                          'administrations.$ref.dose_quantity',
+                          '');
                     },
+                    icon: const Icon(Icons.add),
+                    label: const Text('Add another dose time'),
                   ),
-                ],
-                const SizedBox(height: 12),
-                Row(children: [
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      onPressed: () => _pickDate(true),
-                      icon: const Icon(Icons.calendar_month_outlined),
-                      label: Text(f.startDate == null
-                          ? 'Start date (as reported)'
-                          : 'From ${f.startDate}'),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      onPressed: f.ongoingExplicit == true ? null : () => _pickDate(false),
-                      icon: const Icon(Icons.event_outlined),
-                      label: Text(f.ongoingExplicit == true
-                          ? 'Ongoing'
-                          : f.endDate == null
-                              ? 'End date'
-                              : 'To ${f.endDate}'),
-                    ),
-                  ),
-                ]),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Reported as ongoing (no end date)'),
-                  value: f.ongoingExplicit == true,
-                  onChanged: (v) => _apply(
-                      (d) => _editFields(d, (x) => x.copyWith(ongoingExplicit: v ? true : null, endDate: v ? null : x.endDate)),
-                      'ongoing_explicit', v ? 'ongoing' : ''),
-                ),
-              ]),
-            ),
-          ),
-          const SectionTitle('Read-back (from reviewed fields)'),
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: renderReadBack(f, locale)
-                    .map((l) => Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 3),
-                          child: Text(l, style: const TextStyle(fontSize: 16)),
-                        ))
-                    .toList(),
-              ),
-            ),
-          ),
-          if (!c.canConfirm && c.pendingBlockers.isNotEmpty) ...[
-            const SectionTitle('Still needed before saving'),
-            Card(
-              color: AppTokens.amber.withValues(alpha: 0.10),
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: c.pendingBlockers
-                      .map((b) => Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 3),
-                            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                              const Icon(Icons.error_outline, size: 18, color: AppTokens.amber),
-                              const SizedBox(width: 8),
-                              Expanded(child: Text(blockerText(b, locale))),
-                            ]),
-                          ))
-                      .toList(),
                 ),
               ),
-            ),
-          ],
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+              const SectionTitle('Repeat pattern'),
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        DropdownButtonFormField<RecurrenceKind>(
+                          initialValue: f.recurrence == RecurrenceKind.unknown
+                              ? null
+                              : f.recurrence,
+                          hint: const Text('How does it repeat? (only if reported)'),
+                          items: const [
+                            DropdownMenuItem(
+                                value: RecurrenceKind.daily, child: Text('Every day')),
+                            DropdownMenuItem(
+                                value: RecurrenceKind.weekdays,
+                                child: Text('Selected weekdays')),
+                            DropdownMenuItem(
+                                value: RecurrenceKind.everyNdays,
+                                child: Text('Every N days')),
+                            DropdownMenuItem(
+                                value: RecurrenceKind.once,
+                                child: Text('One time only')),
+                            DropdownMenuItem(
+                                value: RecurrenceKind.unsupported,
+                                child: Text('Other pattern (keep as draft)')),
+                          ],
+                          onChanged: (v) {
+                            if (v == null) return;
+                            _apply(
+                                (d) => _editFields(
+                                    d, (x) => x.copyWith(recurrence: v)),
+                                'recurrence_kind',
+                                recurrenceToJson(v));
+                          },
+                        ),
+                        if (f.recurrence == RecurrenceKind.weekdays) ...[
+                          const SizedBox(height: 12),
+                          Wrap(
+                            spacing: 8,
+                            children: ['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU']
+                                .map((day) {
+                              final selected = (f.weekdays ?? []).contains(day);
+                              return FilterChip(
+                                label: Text(day),
+                                selected: selected,
+                                onSelected: (sel) {
+                                  final days = {...(f.weekdays ?? [])};
+                                  sel ? days.add(day) : days.remove(day);
+                                  final sorted = ['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU']
+                                      .where(days.contains)
+                                      .toList();
+                                  _apply(
+                                      (d) => _editFields(
+                                          d, (x) => x.copyWith(weekdays: sorted)),
+                                      'weekdays',
+                                      sorted.join(','));
+                                },
+                              );
+                            }).toList(),
+                          ),
+                        ],
+                        if (f.recurrence == RecurrenceKind.everyNdays) ...[
+                          const SizedBox(height: 12),
+                          TextFormField(
+                            initialValue: f.intervalDays?.toString() ?? '',
+                            keyboardType: TextInputType.number,
+                            decoration: const InputDecoration(
+                                labelText: 'Repeat every N days'),
+                            onChanged: (v) {
+                              final n = int.tryParse(v);
+                              if (n != null) {
+                                _apply(
+                                    (d) => _editFields(
+                                        d, (x) => x.copyWith(intervalDays: n)),
+                                    'interval_days',
+                                    'every $n days');
+                              }
+                            },
+                          ),
+                        ],
+                        const SizedBox(height: 12),
+                        Row(children: [
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              onPressed: () => _pickDate(true),
+                              icon: const Icon(Icons.calendar_month_outlined),
+                              label: Text(f.startDate == null
+                                  ? 'Start date (as reported)'
+                                  : 'From ${f.startDate}'),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              onPressed: f.ongoingExplicit == true
+                                  ? null
+                                  : () => _pickDate(false),
+                              icon: const Icon(Icons.event_outlined),
+                              label: Text(f.ongoingExplicit == true
+                                  ? 'Ongoing'
+                                  : f.endDate == null
+                                      ? 'End date'
+                                      : 'To ${f.endDate}'),
+                            ),
+                          ),
+                        ]),
+                        SwitchListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: const Text('Reported as ongoing (no end date)'),
+                          value: f.ongoingExplicit == true,
+                          onChanged: (v) => _apply(
+                              (d) => _editFields(
+                                  d,
+                                  (x) => x.copyWith(
+                                      ongoingExplicit: v ? true : null,
+                                      endDate: v ? null : x.endDate)),
+                              'ongoing_explicit',
+                              v ? 'ongoing' : ''),
+                        ),
+                      ]),
+                ),
+              ),
+              const SectionHeader('Read-back — exactly as it will be saved'),
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: renderReadBack(f, locale)
+                        .map((l) => Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 3),
+                              child: Text(l,
+                                  style: const TextStyle(fontSize: 16, height: 1.4)),
+                            ))
+                        .toList(),
+                  ),
+                ),
+              ),
+              if (!c.canConfirm && c.pendingBlockers.isNotEmpty) ...[
+                const SectionTitle('Still needed before saving'),
+                Card(
+                  color: AppTokens.amber.withValues(alpha: 0.10),
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: c.pendingBlockers
+                          .map((b) => Padding(
+                                padding: const EdgeInsets.symmetric(vertical: 3),
+                                child: Row(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      const Icon(Icons.error_outline,
+                                          size: 18, color: AppTokens.amber),
+                                      const SizedBox(width: 8),
+                                      Expanded(child: Text(blockerText(b, locale))),
+                                    ]),
+                              ))
+                          .toList(),
+                    ),
+                  ),
+                ),
+              ],
+              const Padding(
+                padding: EdgeInsets.fromLTRB(20, 12, 20, 4),
+                child: Text(
+                  'Confirmation records what you reported — it is not medical verification. '
+                  'Changing any dose afterwards needs a fresh review.',
+                  style: TextStyle(fontSize: 13, color: AppTokens.inkSoft, height: 1.4),
+                ),
+              ),
+            ],
+          ),
+        ),
+        SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
             child: FilledButton.icon(
               onPressed: c.canConfirm
                   ? () async {
@@ -356,7 +418,7 @@ class _ReviewScreenState extends State<ReviewScreen> {
                       if (!context.mounted) return;
                       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
                         content: Text(ok
-                            ? 'Saved privately. Offline reminders are set.'
+                            ? 'Saved privately — offline reminders are set.'
                             : 'Not saved yet — complete the items above.'),
                       ));
                       if (ok) Navigator.of(context).pop();
@@ -365,19 +427,11 @@ class _ReviewScreenState extends State<ReviewScreen> {
               icon: const Icon(Icons.lock_outline),
               label: Text(c.canConfirm
                   ? 'Confirm & save exactly as shown'
-                  : 'Confirm (disabled until complete)'),
+                  : 'Confirm — complete the items above first'),
             ),
           ),
-          const Padding(
-            padding: EdgeInsets.fromLTRB(20, 10, 20, 0),
-            child: Text(
-              'Confirmation records what you reported — it is not medical verification. '
-              'Editing any dose field afterwards requires a fresh review.',
-              style: TextStyle(fontSize: 13),
-            ),
-          ),
-        ],
-      ),
+        ),
+      ]),
     );
   }
 }
@@ -432,19 +486,29 @@ class _SlotCardState extends State<_SlotCard> {
         padding: const EdgeInsets.all(16),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Row(children: [
-            const Icon(Icons.schedule_rounded, color: AppTokens.emerald),
-            const SizedBox(width: 8),
+            Container(
+              width: 40,
+              height: 40,
+              decoration: BoxDecoration(
+                  color: AppTokens.mint, borderRadius: BorderRadius.circular(12)),
+              child: const Icon(Icons.schedule_rounded, color: AppTokens.emeraldDeep),
+            ),
+            const SizedBox(width: 10),
             Text('Dose ${slot.slotRef.replaceAll('slot', '')}',
-                style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+                style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 16.5)),
+            const Spacer(),
+            if (slot.alertLocalTime != null)
+              Chip(label: Text(slot.alertLocalTime!)),
           ]),
-          const SizedBox(height: 12),
+          const SizedBox(height: 14),
           Row(children: [
             Expanded(
               child: TextField(
                 controller: _qty,
-                decoration: const InputDecoration(labelText: 'How much? (e.g. 1, 1/2)'),
-                onChanged: (v) => widget.onChanged(
-                    slot.copyWith(doseQuantity: v.trim()), '$_base.dose_quantity', v.trim()),
+                decoration:
+                    const InputDecoration(labelText: 'How much? (e.g. 1, 1/2)'),
+                onChanged: (v) => widget.onChanged(slot.copyWith(doseQuantity: v.trim()),
+                    '$_base.dose_quantity', v.trim()),
               ),
             ),
             const SizedBox(width: 10),
@@ -452,8 +516,8 @@ class _SlotCardState extends State<_SlotCard> {
               child: TextField(
                 controller: _unit,
                 decoration: const InputDecoration(labelText: 'Unit (tablet, ml…)'),
-                onChanged: (v) => widget.onChanged(
-                    slot.copyWith(doseUnit: v.trim()), '$_base.dose_unit', v.trim()),
+                onChanged: (v) => widget.onChanged(slot.copyWith(doseUnit: v.trim()),
+                    '$_base.dose_unit', v.trim()),
               ),
             ),
           ]),
@@ -468,20 +532,21 @@ class _SlotCardState extends State<_SlotCard> {
           ),
           const SizedBox(height: 12),
           DropdownButtonFormField<MealRelation>(
-            initialValue: slot.mealRelation == MealRelation.unknown
-                ? null
-                : slot.mealRelation,
+            initialValue:
+                slot.mealRelation == MealRelation.unknown ? null : slot.mealRelation,
             hint: const Text('Food timing (only if reported)'),
             items: const [
               DropdownMenuItem(value: MealRelation.before, child: Text('Before food')),
               DropdownMenuItem(value: MealRelation.after, child: Text('After food')),
               DropdownMenuItem(value: MealRelation.withFood, child: Text('With food')),
-              DropdownMenuItem(value: MealRelation.explicitNone, child: Text('No food instruction reported')),
+              DropdownMenuItem(
+                  value: MealRelation.explicitNone,
+                  child: Text('No food instruction reported')),
             ],
             onChanged: (v) {
               if (v == null) return;
-              widget.onChanged(slot.copyWith(mealRelation: v),
-                  '$_base.meal_relation', mealToJson(v));
+              widget.onChanged(slot.copyWith(mealRelation: v), '$_base.meal_relation',
+                  mealToJson(v));
             },
           ),
           const SizedBox(height: 12),
