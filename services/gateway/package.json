@@ -1,0 +1,14 @@
+{
+  "name": "aushadhi-gateway",
+  "version": "1.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Aushadhi AI narrow AI gateway (Cloudflare Worker, zero runtime dependencies)",
+  "scripts": {
+    "test": "node --test",
+    "invite": "node scripts/create-invite.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}
