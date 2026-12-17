@@ -82,7 +82,22 @@ function json(body, status = 200, extraHeaders = {}) {
   });
 }
 
-const unavailable = () => json({ error: 'ai_unavailable' }, 503);
+// 503 bodies carry only a sanitized diagnostic `detail` code (config gate,
+// upstream HTTP status class, store failure) — never upstream bodies,
+// secrets, or request content. The app maps by `error` alone; `detail`
+// exists for owner-side diagnosis via curl/dashboard.
+const unavailable = (detail) =>
+  json(detail ? { error: 'ai_unavailable', detail } : { error: 'ai_unavailable' }, 503);
+
+function failureDetail(failure) {
+  if (!failure) return 'provider_error';
+  if (failure.code === 'provider_not_configured') return 'key_missing';
+  if (failure.code === 'malformed_output') return 'malformed_output';
+  if (failure.status === 504 || failure.code === 'ai_timeout') return 'provider_timeout';
+  if (failure.network === true) return 'provider_network';
+  if (Number.isInteger(failure.upstreamStatus)) return `provider_http_${failure.upstreamStatus}`;
+  return 'provider_error';
+}
 const genericAuthError = () => json({ error: 'unauthorized' }, 401);
 
 function mediaType(request) {
@@ -168,7 +183,7 @@ function reservationFailure(res, now) {
         'retry-after': String(secondsUntilUtcMidnight(now)),
       });
     default:
-      return unavailable();
+      return unavailable(res.reason === 'store' ? 'store_error' : 'reservation_failed');
   }
 }
 
@@ -214,7 +229,7 @@ export function createHandler({ store = null, provider = null, config }) {
       await store.createToken(tokenHash, deviceId, expiresAt);
       return json({ token, expires_at: expiresAt });
     } catch {
-      return unavailable();
+      return unavailable('store_error');
     }
   }
 
@@ -224,7 +239,7 @@ export function createHandler({ store = null, provider = null, config }) {
     if (bearer.length < 20 || bearer.length > 256) return { response: genericAuthError() };
     const tokenHash = await sha256Hex(bearer);
     let row;
-    try { row = await store.getToken(tokenHash); } catch { return { response: unavailable() }; }
+    try { row = await store.getToken(tokenHash); } catch { return { response: unavailable('store_error') }; }
     if (!row || row.revoked || row.expiresAt <= now) return { response: genericAuthError() };
     return { tokenHash, deviceId: row.deviceId };
   }
@@ -233,15 +248,22 @@ export function createHandler({ store = null, provider = null, config }) {
     try {
       await store.revokeToken(auth.tokenHash);
     } catch {
-      return unavailable();
+      return unavailable('store_error');
     }
     return json({ ok: true });
   }
 
   async function handleAnalyze(request, now, auth) {
-    if (cfg.mode !== 'synthetic' && cfg.mode !== 'approved_real') return unavailable();
-    if (cfg.globalDailyCap == null || cfg.globalDailyUnitCap == null) return unavailable();
-    if (!provider || provider.configured === false) return unavailable();
+    if (cfg.mode !== 'synthetic' && cfg.mode !== 'approved_real') return unavailable('mode_invalid');
+    if (cfg.globalDailyCap == null || cfg.globalDailyUnitCap == null) return unavailable('caps_unset');
+    if (!provider || provider.configured === false) {
+      const detail = !provider
+        ? 'provider_unavailable'
+        : provider.invalidModel
+          ? 'model_invalid'
+          : 'key_missing';
+      return unavailable(detail);
+    }
     if (mediaType(request) !== 'application/json') return json({ error: 'invalid' }, 422);
 
     const read = await readBodyLimited(request, MAX_BODY_BYTES);
@@ -254,7 +276,9 @@ export function createHandler({ store = null, provider = null, config }) {
       allowedConsent: cfg.allowedConsent,
       serverMode: cfg.mode,
     });
-    if (v.error) return json({ error: v.error }, v.status || 422);
+    if (v.error) {
+      return json(v.detail ? { error: v.error, detail: v.detail } : { error: v.error }, v.status || 422);
+    }
 
     const dayKey = utcDay(now);
     const rid = await sha256Hex(v.requestId);
@@ -280,7 +304,7 @@ export function createHandler({ store = null, provider = null, config }) {
     };
 
     let reserved;
-    try { reserved = await store.reserve(reservation); } catch { return unavailable(); }
+    try { reserved = await store.reserve(reservation); } catch { return unavailable('store_error'); }
     if (!reserved.ok) return reservationFailure(reserved, now);
 
     const providerReq = {
@@ -335,7 +359,10 @@ export function createHandler({ store = null, provider = null, config }) {
           try {
             await store.finalizeLedger(activeKey, 'error:' + (failure.code || 'shape'));
           } catch { /* metadata only */ }
-          return json(timedOut ? { error: 'ai_timeout' } : { error: 'ai_unavailable' },
+          return json(
+            timedOut
+              ? { error: 'ai_timeout', detail: 'provider_timeout' }
+              : { error: 'ai_unavailable', detail: failureDetail(failure) },
             timedOut ? 504 : 503);
         }
 
@@ -355,7 +382,10 @@ export function createHandler({ store = null, provider = null, config }) {
           try {
             await store.finalizeLedger(activeKey, 'error:' + (failure.code || 'shape'));
           } catch { /* metadata only */ }
-          return json({ error: timedOut ? 'ai_timeout' : 'ai_unavailable' },
+          return json(
+            timedOut
+              ? { error: 'ai_timeout', detail: 'provider_timeout' }
+              : { error: 'ai_unavailable', detail: failureDetail(failure) },
             timedOut ? 504 : 503);
         }
         try {
@@ -380,7 +410,7 @@ export function createHandler({ store = null, provider = null, config }) {
 
     if (!store) {
       if (path === '/v1/enroll' || path === '/v1/analyze' || path === '/v1/revoke') {
-        return unavailable();
+        return unavailable('store_missing');
       }
       return json({ error: 'not_found' }, 404);
     }
@@ -406,7 +436,18 @@ function buildProvider(env) {
       model: env.GEMINI_MODEL || undefined,
     });
   } catch {
-    return null;
+    // Invalid model id: distinguishable from a missing key at the gate.
+    return {
+      configured: false,
+      invalidModel: true,
+      async analyze() {
+        const e = new Error('invalid_model_id');
+        e.code = 'invalid_model_id';
+        e.status = 503;
+        e.retryable = false;
+        throw e;
+      },
+    };
   }
 }
 

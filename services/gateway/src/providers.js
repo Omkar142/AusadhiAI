@@ -30,11 +30,14 @@ function b64ToBytes(b64) {
 
 const OFFICIAL_HOST = 'https://generativelanguage.googleapis.com';
 
-function providerError(code, status, retryable = false) {
+function providerError(code, status, retryable = false, extra = {}) {
   const e = new Error(code);
   e.code = code;
   e.status = status;
   e.retryable = retryable;
+  // Sanitized diagnostics only: numeric upstream HTTP status / network flag.
+  // Upstream response bodies are never attached, logged, or forwarded.
+  Object.assign(e, extra);
   return e;
 }
 
@@ -96,11 +99,13 @@ export class GeminiProvider {
       if (err?.name === 'TimeoutError' || err?.name === 'AbortError') {
         throw providerError('ai_timeout', 504);
       }
-      throw providerError('ai_unavailable', 503);
+      throw providerError('ai_unavailable', 503, false, { network: true });
     } finally {
       clearTimeout(timer);
     }
-    if (!resp.ok) throw providerError('ai_unavailable', 503);
+    if (!resp.ok) {
+      throw providerError('ai_unavailable', 503, false, { upstreamStatus: resp.status });
+    }
     let data;
     try { data = await resp.json(); } catch { throw providerError('malformed_output', 503, true); }
     const textOut = data?.candidates?.[0]?.content?.parts

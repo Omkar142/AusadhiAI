@@ -233,7 +233,7 @@ export function validateAnalyzeBody(body, { allowedConsent, serverMode }) {
   if (!hasOnlyKeys(body, BODY_KEYS)) return { error: 'invalid', status: 422 };
   if (body.schema_version !== '1.1') return { error: 'invalid', status: 422 };
   if (serverMode !== 'synthetic' && serverMode !== 'approved_real') {
-    return { error: 'ai_unavailable', status: 503 };
+    return { error: 'ai_unavailable', status: 503, detail: 'mode_invalid' };
   }
   if (body.mode !== 'synthetic' && body.mode !== 'approved_real') return { error: 'invalid', status: 422 };
   if (serverMode === 'synthetic' && body.mode !== 'synthetic') return { error: 'invalid', status: 422 };

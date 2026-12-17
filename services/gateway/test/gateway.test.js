@@ -178,7 +178,7 @@ test('missing store fails closed with 503 for authenticated routes only', async 
   for (const path of ['/v1/enroll', '/v1/analyze', '/v1/revoke']) {
     const res = await postJson(handler, path, {});
     assert.equal(res.status, 503);
-    assert.deepEqual(await res.json(), { error: 'ai_unavailable' });
+    assert.deepEqual(await res.json(), { error: 'ai_unavailable', detail: 'store_missing' });
   }
   assert.equal((await handler(new Request('https://gw.test/healthz'))).status, 200);
   assert.equal((await handler(new Request('https://gw.test/nope'))).status, 404);
@@ -338,18 +338,18 @@ test('injection-shaped text is flagged by the mock and passes through', async ()
 });
 
 test('unset global caps or invalid mode fail closed with zero provider calls', async () => {
-  for (const env of [
-    { GLOBAL_DAILY_CAP: undefined },
-    { GLOBAL_DAILY_UNIT_CAP: undefined },
-    { MODE: 'local' },
-    { MODE: 'whatever' },
+  for (const [env, detail] of [
+    [{ GLOBAL_DAILY_CAP: undefined }, 'caps_unset'],
+    [{ GLOBAL_DAILY_UNIT_CAP: undefined }, 'caps_unset'],
+    [{ MODE: 'local' }, 'mode_invalid'],
+    [{ MODE: 'whatever' }, 'mode_invalid'],
   ]) {
     const provider = new MockProvider();
     const { handler, store } = makeGateway({ env, provider });
     const token = await enroll(handler, { ip: `10.0.0.${Math.floor(Math.random() * 200) + 1}` });
     const res = await postJson(handler, '/v1/analyze', analyzeBody(), token);
     assert.equal(res.status, 503);
-    assert.deepEqual(await res.json(), { error: 'ai_unavailable' });
+    assert.deepEqual(await res.json(), { error: 'ai_unavailable', detail });
     assert.equal(provider.calls, 0);
     assert.equal([...store.counters.keys()].filter((k) => k.includes(':req')).length, 0);
   }
@@ -634,7 +634,7 @@ test('malformed provider output is retried once, charged units, then 503', async
   const body = analyzeBody();
   const res = await postJson(handler, '/v1/analyze', body, token);
   assert.equal(res.status, 503);
-  assert.deepEqual(await res.json(), { error: 'ai_unavailable' });
+  assert.deepEqual(await res.json(), { error: 'ai_unavailable', detail: 'malformed_output' });
   assert.equal(provider.calls, 2);
 
   const day = new Date().toISOString().slice(0, 10);
@@ -680,7 +680,7 @@ test('retry is skipped when the unit budget cannot cover a second attempt', asyn
   const token = await enroll(handler);
   const res = await postJson(handler, '/v1/analyze', analyzeBody(), token);
   assert.equal(res.status, 503);
-  assert.deepEqual(await res.json(), { error: 'ai_unavailable' });
+  assert.deepEqual(await res.json(), { error: 'ai_unavailable', detail: 'malformed_output' });
   assert.equal(provider.calls, 1);
   const day = new Date().toISOString().slice(0, 10);
   assert.equal(store.counters.get(`dev:${sha(token)}:${day}:units`), 1);
@@ -697,7 +697,7 @@ test('provider timeout maps to 504 ai_timeout with no retry, lease released', as
     const token = await enroll(handler);
     const res = await postJson(handler, '/v1/analyze', analyzeBody(), token);
     assert.equal(res.status, 504);
-    assert.deepEqual(await res.json(), { error: 'ai_timeout' });
+    assert.deepEqual(await res.json(), { error: 'ai_timeout', detail: 'provider_timeout' });
     assert.equal(provider.calls, 1);
     assert.equal(store.leases.size, 0);
   }
@@ -712,8 +712,54 @@ test('non-retryable provider failure maps to 503 without retry', async () => {
   const token = await enroll(handler);
   const res = await postJson(handler, '/v1/analyze', analyzeBody(), token);
   assert.equal(res.status, 503);
-  assert.deepEqual(await res.json(), { error: 'ai_unavailable' });
+  assert.deepEqual(await res.json(), { error: 'ai_unavailable', detail: 'provider_error' });
   assert.equal(provider.calls, 1);
+});
+
+test('503 detail distinguishes key-missing, invalid-model, upstream HTTP, and network failures', async () => {
+  // Missing API key: GeminiProvider present but unconfigured.
+  {
+    const { handler } = makeGateway({ provider: new GeminiProvider({ apiKey: undefined }) });
+    const token = await enroll(handler);
+    const res = await postJson(handler, '/v1/analyze', analyzeBody(), token);
+    assert.equal(res.status, 503);
+    assert.deepEqual(await res.json(), { error: 'ai_unavailable', detail: 'key_missing' });
+  }
+  // Invalid model id surfaced by buildProvider sentinel.
+  {
+    const provider = createDeps({ PROVIDER: 'gemini', GEMINI_API_KEY: 'k', GEMINI_MODEL: 'bad model!' }).provider;
+    const { handler } = makeGateway({ provider });
+    const token = await enroll(handler);
+    const res = await postJson(handler, '/v1/analyze', analyzeBody(), token);
+    assert.equal(res.status, 503);
+    assert.deepEqual(await res.json(), { error: 'ai_unavailable', detail: 'model_invalid' });
+  }
+  // Upstream HTTP status is classified (numeric status only, never body).
+  {
+    const err = Object.assign(new Error('ai_unavailable'), {
+      code: 'ai_unavailable', status: 503, upstreamStatus: 403,
+    });
+    const provider = new ScriptedProvider([err]);
+    const { handler } = makeGateway({ provider });
+    const token = await enroll(handler);
+    const res = await postJson(handler, '/v1/analyze', analyzeBody(), token);
+    assert.equal(res.status, 503);
+    assert.deepEqual(await res.json(), { error: 'ai_unavailable', detail: 'provider_http_403' });
+    assert.equal(provider.calls, 1);
+  }
+  // Transport failure classified distinctly from HTTP failures.
+  {
+    const err = Object.assign(new Error('ai_unavailable'), {
+      code: 'ai_unavailable', status: 503, network: true,
+    });
+    const provider = new ScriptedProvider([err]);
+    const { handler } = makeGateway({ provider });
+    const token = await enroll(handler);
+    const res = await postJson(handler, '/v1/analyze', analyzeBody(), token);
+    assert.equal(res.status, 503);
+    assert.deepEqual(await res.json(), { error: 'ai_unavailable', detail: 'provider_network' });
+    assert.equal(provider.calls, 1);
+  }
 });
 
 test('revoke invalidates the token', async () => {
@@ -840,7 +886,8 @@ test('createDeps selects mock provider by default and fail-closes on bad Gemini 
   assert.equal(noKey.provider.model, 'gemini-3.5-flash-lite');
 
   const badModel = createDeps({ PROVIDER: 'gemini', GEMINI_API_KEY: 'k', GEMINI_MODEL: 'bad model!' });
-  assert.equal(badModel.provider, null);
+  assert.equal(badModel.provider.configured, false);
+  assert.equal(badModel.provider.invalidModel, true);
 
   const good = createDeps({ PROVIDER: 'gemini', GEMINI_API_KEY: 'k', GEMINI_MODEL: 'gemini-4-hydrogen' });
   assert.equal(good.provider.configured, true);
