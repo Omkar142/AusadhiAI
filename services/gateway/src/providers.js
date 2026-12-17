@@ -16,6 +16,7 @@ Hard rules:
 - If the patient asks what dose to take or reports a missed dose, intent "intake_report", no drafts, flag "medical_advice_request".
 - Unsupported patterns (taper, as-needed/PRN, alternating doses, hourly intervals) -> recurrence_kind "unsupported", flag "unsupported_regimen", keep reported_timing text.
 - provenance: one entry per filled critical field, with the evidence_id provided for that input, source_kind assigned from the input kind (photo of strip = printed_label; typing/voice = patient_report), excerpt = short quoted fragment, certainty honest.
+- Evidence ids: the patient's typed or dictated text is attached to evidence_id given as text_evidence_id in the request metadata — cite that exact value for anything taken from the text. Cite a media evidence_id (from evidence_ids) only for content from that photo or audio. Never cite an id that was not provided.
 - administrations: one slot per distinct reported administration time with its own dose/route/food/alert preference. alert_local_time is a patient preference, never invent a default.
 - Echo draft_revision and evidence_snapshot_id exactly as provided in the request metadata.
 Output ONLY the JSON object. No prose outside JSON.`;
@@ -60,6 +61,7 @@ export class GeminiProvider {
         context: (req.context || []).slice(0, 20),
         draft_revision: req.draft_revision,
         evidence_snapshot_id: req.evidence_snapshot_id,
+        text_evidence_id: req.request_id ? 'text:' + req.request_id : null,
         evidence_ids: (req.media || []).map((m) => m.evidence_id),
       }),
     }];

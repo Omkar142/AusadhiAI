@@ -883,3 +883,44 @@ test('GeminiProvider times out and maps errors without leaking details', async (
   const out = await ok.analyze({ text: 'hi', media: [], context: [] });
   assert.equal(out.intent, 'clarify');
 });
+
+test('GeminiProvider tells the model the text evidence id and media evidence ids', async () => {
+  let sent;
+  const captureFetch = async (_url, init) => {
+    sent = JSON.parse(init.body);
+    return new Response(JSON.stringify({
+      candidates: [{ content: { parts: [{ text: JSON.stringify({ schema_version: '1.1', intent: 'capture' }) }] } }],
+    }), { status: 200 });
+  };
+  const p = new GeminiProvider({ apiKey: 'k', fetchImpl: captureFetch });
+  await p.analyze({
+    request_id: 'req-123',
+    text: 'Paracetamol 500 mg',
+    media: [{ evidence_id: 'm1', mime: 'image/png', base64: 'AA==' }],
+    context: [],
+    draft_revision: 2,
+    evidence_snapshot_id: 'snap-1',
+    locale_hint: 'en',
+  });
+  const prompt = sent.systemInstruction.parts[0].text;
+  assert.match(prompt, /text_evidence_id/);
+  const payload = JSON.parse(sent.contents[0].parts[0].text);
+  assert.equal(payload.text_evidence_id, 'text:req-123');
+  assert.deepEqual(payload.evidence_ids, ['m1']);
+  assert.equal(sent.contents[0].parts[1].inlineData.mimeType, 'image/png');
+  assert.equal(sent.contents[0].parts[1].inlineData.data, 'AA==');
+});
+
+test('GeminiProvider omits text_evidence_id when the request has no request_id', async () => {
+  let sent;
+  const captureFetch = async (_url, init) => {
+    sent = JSON.parse(init.body);
+    return new Response(JSON.stringify({
+      candidates: [{ content: { parts: [{ text: JSON.stringify({ schema_version: '1.1', intent: 'clarify' }) }] } }],
+    }), { status: 200 });
+  };
+  const p = new GeminiProvider({ apiKey: 'k', fetchImpl: captureFetch });
+  await p.analyze({ text: 'hi', media: [], context: [] });
+  const payload = JSON.parse(sent.contents[0].parts[0].text);
+  assert.equal(payload.text_evidence_id, null);
+});
