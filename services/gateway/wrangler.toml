@@ -1,4 +1,4 @@
-# Aushadhi AI gateway — Cloudflare Worker configuration.
+﻿# Aushadhi AI gateway â€” Cloudflare Worker configuration.
 # Owner deploys only (gates G2/G3). Secrets are never stored here:
 #   npx wrangler secret put GEMINI_API_KEY
 # Global caps are intentionally UNSET until the owner completes the price
@@ -19,7 +19,10 @@ DEVICE_DAILY_CAP = "20"
 DEVICE_DAILY_UNIT_CAP = "160"
 GLOBAL_INFLIGHT_LIMIT = "4"
 ALLOWED_CONSENT_VERSIONS = "v1"
-# IP_DAILY_ENROLL_LIMIT = "10"
+# Staging: 50/day hashed-IP enroll attempts (code default 10) — raised so
+# repeated owner enrollment retries don't lock out until UTC midnight.
+# Invites stay single-use, hashed, and short-lived regardless.
+IP_DAILY_ENROLL_LIMIT = "50"
 # INVITE_HOURLY_ENROLL_LIMIT = "5"
 # GLOBAL_DAILY_CAP = "400"     # REQUIRED for /v1/analyze. Free tier allows 500 RPD
 #                              # for gemini-3.5-flash-lite; 400 leaves retry/smoke margin.
@@ -28,8 +31,9 @@ ALLOWED_CONSENT_VERSIONS = "v1"
 [[d1_databases]]
 binding = "DB"
 database_name = "aushadhi-gateway"
-database_id = "REPLACE_WITH_D1_DATABASE_ID"
+database_id = "abb502f9-dd3d-4794-a462-771b71fb3858"
 migrations_dir = "migrations"
 
 [observability]
 enabled = false
+

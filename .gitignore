@@ -1,4 +1,5 @@
 node_modules/
 build-apk*.log
 aushadhi-ai-mock-release-debugsigned.apk
+aushadhi-ai-connected-release-debugsigned.apk
 docs/evidence/win*.xml

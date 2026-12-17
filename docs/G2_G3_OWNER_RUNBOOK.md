@@ -89,7 +89,9 @@ units covers a media-heavy day while typical text-only traffic uses far
 less. Everything else stays as reviewed: `MODE = "synthetic"`,
 `PROVIDER = "gemini"`, `GEMINI_MODEL = "gemini-3.5-flash-lite"`,
 `DEVICE_DAILY_CAP = "20"`, `DEVICE_DAILY_UNIT_CAP = "160"`,
-`GLOBAL_INFLIGHT_LIMIT = "4"`, `ALLOWED_CONSENT_VERSIONS = "v1"`.
+`GLOBAL_INFLIGHT_LIMIT = "4"`, `ALLOWED_CONSENT_VERSIONS = "v1"`,
+`IP_DAILY_ENROLL_LIMIT = "50"` (staging-raised from the code default 10
+after repeated enrollment retries exhausted it; resets at UTC midnight).
 Do **not** set `ALLOW_MEMORY_STORE` in staging (production must use D1).
 
 ## 5. G3 — API key secret (your terminal only, AFTER §7 healthz passes)
