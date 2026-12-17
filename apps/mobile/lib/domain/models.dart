@@ -381,3 +381,28 @@ class AnalyzeRequest {
 abstract interface class AiProvider {
   Future<Proposal> analyze(AnalyzeRequest request);
 }
+
+/// Stable client-facing failure for connected AI calls. Carries only the
+/// gateway error code (never raw model/server text); the UI maps it to an
+/// approved template.
+class AiProviderException implements Exception {
+  const AiProviderException(this.code, {this.message, this.retryAfterSeconds});
+  final String code;
+  final String? message;
+  final int? retryAfterSeconds;
+
+  bool get needsReenroll => code == 'unauthorized';
+
+  bool get retryable => const {
+        'rate_limited',
+        'busy',
+        'quota_exceeded',
+        'ai_unavailable',
+        'ai_timeout',
+        'network',
+        'malformed_output',
+      }.contains(code);
+
+  @override
+  String toString() => 'AiProviderException($code)';
+}

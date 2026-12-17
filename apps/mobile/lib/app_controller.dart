@@ -12,8 +12,10 @@ import 'package:flutter/foundation.dart';
 import 'package:uuid/uuid.dart';
 
 import 'core/l10n.dart';
+import 'data/gateway_ai_provider.dart';
 import 'data/repository.dart';
 import 'data/vault.dart';
+import 'domain/mock_ai_provider.dart';
 import 'domain/models.dart';
 import 'domain/proposal_validator.dart';
 import 'domain/safety_policy.dart';
@@ -32,16 +34,33 @@ class AppController extends ChangeNotifier {
     required this.alarms,
     required this.writeEvidence,
     required this.readEvidence,
+    this.gateway,
     this.timeZoneId = '',
   });
 
   final VaultRepository repo;
   final Vault vault;
-  final AiProvider ai;
+
+  /// Active provider. Starts as the on-device mock; switches to the
+  /// gateway-backed provider only after a successful enrollment (or a
+  /// restored token at startup) and reverts on disconnect/401.
+  AiProvider ai;
   final AlarmScheduler alarms;
   final EvidenceWriter writeEvidence;
   final EvidenceReader readEvidence;
+
+  /// Owner-authorized gateway client when this build is configured with a
+  /// GATEWAY_URL; null means fully on-device builds.
+  final GatewayClient? gateway;
   String timeZoneId;
+
+  /// Connected-AI enrollment state (template UI text only).
+  bool gatewayConnected = false;
+  bool gatewayBusy = false;
+  String? gatewayError;
+
+  /// True while requests go through the gateway-backed provider.
+  bool get connectedAiActive => ai is GatewayAiProvider;
 
   /// On-device TTS. Only approved-template text may be synthesized.
   TtsEngine tts = UnsupportedTtsEngine();
@@ -124,6 +143,18 @@ class AppController extends ChangeNotifier {
     } catch (e) {
       error = 'Could not open encrypted local storage. Your data was not changed.';
       debugPrint('init failed: $e');
+    }
+    // Restore a previous connected-AI enrollment (token in secure storage).
+    final gw = gateway;
+    if (gw != null) {
+      try {
+        if (await gw.isEnrolled()) {
+          ai = GatewayAiProvider(client: gw);
+          gatewayConnected = true;
+        }
+      } catch (_) {
+        // Token store unavailable: stay on the on-device mock.
+      }
     }
     loading = false;
     notifyListeners();
@@ -249,6 +280,189 @@ class AppController extends ChangeNotifier {
       d['settings'] = s;
     });
     notifyListeners();
+  }
+
+  // ---- connected AI (owner-authorized gateway) ------------------------------
+
+  static final _deviceIdRe = RegExp(r'^[A-Za-z0-9._-]{8,128}$');
+
+  /// Stable per-install gateway device id, persisted in encrypted settings.
+  /// Regenerated only when missing/invalid.
+  Future<String> _gatewayDeviceId() async {
+    final data = await repo.load();
+    final settings = (data['settings'] as Map?) ?? {};
+    final existing = settings['gateway_device_id']?.toString() ?? '';
+    if (_deviceIdRe.hasMatch(existing)) return existing;
+    final id = _uuid.v4();
+    await _persistSetting('gateway_device_id', id);
+    return id;
+  }
+
+  /// Enroll with a one-time invite and switch analysis to the gateway
+  /// provider. Returns false (with [gatewayError] set) on any failure; the
+  /// on-device mock stays active. The invite is never stored.
+  Future<bool> connectGateway(String invite) async {
+    final g = gateway;
+    if (g == null) {
+      gatewayError =
+          'This build is on-device only — connected AI is not configured.';
+      notifyListeners();
+      return false;
+    }
+    if (gatewayBusy) return false;
+    final trimmed = invite.trim();
+    if (trimmed.isEmpty) {
+      gatewayError =
+          'Paste the invite from your clinic or the study team first.';
+      notifyListeners();
+      return false;
+    }
+    gatewayBusy = true;
+    gatewayError = null;
+    notifyListeners();
+    try {
+      final deviceId = await _gatewayDeviceId();
+      await g.enroll(invite: trimmed, deviceId: deviceId);
+      ai = GatewayAiProvider(client: g);
+      gatewayConnected = true;
+      gatewayBusy = false;
+      gatewayError = null;
+      notifyListeners();
+      return true;
+    } on AiProviderException catch (e) {
+      gatewayBusy = false;
+      gatewayError = _gatewayEnrollErrorMessage(e);
+      notifyListeners();
+      return false;
+    } catch (_) {
+      gatewayBusy = false;
+      gatewayError =
+          'Could not connect. Check your internet connection and try again.';
+      notifyListeners();
+      return false;
+    }
+  }
+
+  /// Revoke the gateway token (best effort) and return to the on-device
+  /// mock. Local data and defaults are untouched.
+  Future<void> disconnectGateway() async {
+    try {
+      await gateway?.revoke();
+    } catch (_) {
+      // Best-effort server revoke; local state reverts regardless.
+    } finally {
+      ai = const MockAiProvider();
+      gatewayConnected = false;
+      gatewayBusy = false;
+      gatewayError = null;
+      notice =
+          'Disconnected. Back to the on-device demo — nothing new leaves your phone.';
+      notifyListeners();
+    }
+  }
+
+  /// Resolve one evidence record to decrypted bytes for gateway upload.
+  /// Reads fresh vault state because the in-memory evidence list is only
+  /// refreshed after analysis completes. Returns null on any miss/failure —
+  /// the gateway client then skips that item fail-safe.
+  Future<GatewayEvidence?> resolveEvidence(String evidenceId) async {
+    Map<String, dynamic>? ev;
+    try {
+      final data = await repo.load();
+      for (final e in (data['evidence'] as List?) ?? []) {
+        if (e is Map && e['id'] == evidenceId) {
+          ev = Map<String, dynamic>.from(e);
+          break;
+        }
+      }
+    } catch (_) {
+      return null;
+    }
+    if (ev == null) return null;
+    final fileName = ev['file_name']?.toString();
+    if (fileName == null) return null;
+    final stored = await readEvidence(fileName);
+    if (stored == null) return null;
+    try {
+      return GatewayEvidence(
+        kind: ev['kind']?.toString(),
+        bytes: await vault.decryptMedia(stored),
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  String _gatewayEnrollErrorMessage(AiProviderException e) {
+    switch (e.code) {
+      case 'unauthorized':
+        return 'Invite not accepted. Check the invite and try again.';
+      case 'rate_limited':
+        final s = e.retryAfterSeconds;
+        if (s != null && s > 60) {
+          return 'Too many tries. Try again in about ${(s / 60).ceil()} minutes.';
+        }
+        if (s != null && s > 0) {
+          return 'Too many tries. Try again in about $s seconds.';
+        }
+        return 'Too many tries. Please wait a moment and try again.';
+      case 'invalid':
+        return 'That invite does not look right. Check it and try again.';
+      case 'network':
+        return 'Could not reach connected AI. Check your internet connection and try again.';
+      default:
+        return 'Could not connect right now. Please try again.';
+    }
+  }
+
+  /// Approved user-facing templates for gateway analyze failures. Only the
+  /// stable error code is used — never raw server/model text.
+  String _gatewayErrorMessage(AiProviderException e) {
+    final s = e.retryAfterSeconds;
+    final wait = (s != null && s > 60)
+        ? ' — try again in about ${(s / 60).ceil()} minutes'
+        : (s != null && s > 0)
+            ? ' — try again in about $s seconds'
+            : '';
+    switch (e.code) {
+      case 'unauthorized':
+        return 'Connected AI needs to be set up again. Nothing was saved — '
+            'your message is kept above. Ask your clinic or the study team '
+            'for a new invite, then reconnect in Settings → Advanced.';
+      case 'rate_limited':
+        return 'Connected AI is busy right now$wait. Nothing was saved. '
+            'Your message is kept above — tap Retry in a moment.';
+      case 'busy':
+        return 'Connected AI is handling too many requests right now. '
+            'Nothing was saved — tap Retry in a moment.';
+      case 'quota_exceeded':
+        return 'Connected AI has reached its daily limit for this device. '
+            'Nothing was saved. You can keep using the on-device demo, '
+            'or try again tomorrow.';
+      case 'too_large':
+        return 'That request is too big for connected AI (text, photo, or '
+            'recording is over the limit). Nothing was saved — shorten it '
+            'and try again.';
+      case 'invalid':
+        return 'Connected AI could not accept that request. Nothing was '
+            'saved — tap Retry, or reconnect in Settings → Advanced.';
+      case 'duplicate_request':
+        return 'That request was already received. Nothing new was saved '
+            '— tap Retry to send it again.';
+      case 'ai_timeout':
+        return 'Connected AI took too long to answer. Nothing was saved. '
+            'Your message is kept above — tap Retry.';
+      case 'network':
+        return 'Could not reach connected AI. Nothing was saved. Your '
+            'message is kept above — check your internet connection, then '
+            'tap Retry.';
+      case 'malformed_output':
+        return 'The connected AI reply was not understandable, so nothing '
+            'was saved. Your message is kept above — tap Retry.';
+      default:
+        return 'Connected AI is not available right now. Nothing was saved. '
+            'Your message is kept above — tap Retry later.';
+    }
   }
 
   // ---- evidence + messages -------------------------------------------------
@@ -398,10 +612,41 @@ class AppController extends ChangeNotifier {
       mediaEvidenceIds: mediaIds,
     );
     final gen = _analyzeGen;
-    final proposal = await ai.analyze(req);
-    if (gen != _analyzeGen) {
+    final Proposal proposal;
+    try {
+      proposal = await ai.analyze(req);
+    } on AiProviderException catch (e) {
+      if (gen != _analyzeGen) {
+        await _appendAssistant(
+            'Cancelled — nothing was saved from that try. Your original message is kept above.',
+            'error');
+        return;
+      }
+      if (e.needsReenroll) {
+        // Token rejected: drop back to the on-device mock. This request is
+        // not retryable as-is — retrying would just fail the same way.
+        gatewayConnected = false;
+        ai = const MockAiProvider();
+        _lastFailed = null;
+      } else {
+        _lastFailed =
+            (text: text, mediaIds: mediaIds, evidenceId: evidenceId);
+      }
+      await _appendAssistant(_gatewayErrorMessage(e), 'error');
+      return;
+    } catch (_) {
+      // The mock never throws and the gateway client maps its failures to
+      // AiProviderException; this guard keeps the UI crash-free regardless.
+      if (gen != _analyzeGen) {
+        await _appendAssistant(
+            'Cancelled — nothing was saved from that try. Your original message is kept above.',
+            'error');
+        return;
+      }
+      _lastFailed = (text: text, mediaIds: mediaIds, evidenceId: evidenceId);
       await _appendAssistant(
-          'Cancelled — nothing was saved from that try. Your original message is kept above.',
+          'Something went wrong with that request, so nothing was saved. '
+          'Your original message is kept above — tap Retry.',
           'error');
       return;
     }

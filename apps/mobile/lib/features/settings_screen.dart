@@ -16,6 +16,15 @@ class SettingsScreen extends StatefulWidget {
 class _SettingsScreenState extends State<SettingsScreen> {
   AppController get c => widget.controller;
 
+  final _inviteController = TextEditingController();
+  bool _consent = false;
+
+  @override
+  void dispose() {
+    _inviteController.dispose();
+    super.dispose();
+  }
+
   Future<void> _openExactSettings() async {
     try {
       await const MethodChannel('com.aushadhi/alarms')
@@ -180,10 +189,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
           const SectionTitle('Privacy'),
           Card(
             child: Column(children: [
-              const ListTile(
-                leading: Icon(Icons.lock_outline_rounded, color: AppTokens.emerald),
-                title: Text('Your medicines stay on this phone'),
-                subtitle: Text('No account is needed. Nothing is uploaded in this demo.'),
+              ListTile(
+                leading: const Icon(Icons.lock_outline_rounded,
+                    color: AppTokens.emerald),
+                title: const Text('Your medicines stay on this phone'),
+                subtitle: Text(c.connectedAiActive
+                    ? 'No account is needed. Only messages, photos, or recordings you send for analysis leave this phone — see Connected AI below.'
+                    : 'No account is needed. Nothing is uploaded in this demo.'),
               ),
               ListTile(
                 leading: const Icon(Icons.download_outlined),
@@ -232,6 +244,141 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
             ]),
           ),
+          const SectionTitle('Connected AI (owner-authorized)'),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Row(children: [
+                    Icon(Icons.cloud_outlined, color: AppTokens.emerald),
+                    SizedBox(width: 8),
+                    Text('Connected AI',
+                        style:
+                            TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+                  ]),
+                  const SizedBox(height: 8),
+                  const Text(
+                    'With your permission, the message, photo, or recording you '
+                    'choose to send for analysis goes through our secure gateway '
+                    'to Google Gemini. Your saved medicines list, reminders, '
+                    'and profile never leave this phone. Nothing sent here is '
+                    'stored or used for training. You can disconnect any time. '
+                    'This study build only works with dummy (synthetic) data — '
+                    'never real patient information.',
+                    style: TextStyle(height: 1.45),
+                  ),
+                  if (c.gateway == null) ...[
+                    const SizedBox(height: 10),
+                    const Text(
+                      'This build is on-device only — connected AI is not configured.',
+                      style: TextStyle(color: AppTokens.inkSoft, height: 1.45),
+                    ),
+                  ] else if (c.connectedAiActive) ...[
+                    const SizedBox(height: 12),
+                    const Row(children: [
+                      Icon(Icons.check_circle, color: AppTokens.emerald),
+                      SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'Connected — new analyses go through the gateway.',
+                          style: TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                    ]),
+                    const SizedBox(height: 12),
+                    OutlinedButton.icon(
+                      onPressed: c.gatewayBusy
+                          ? null
+                          : () async {
+                              final messenger = ScaffoldMessenger.of(context);
+                              await c.disconnectGateway();
+                              if (!mounted) return;
+                              setState(() {});
+                              messenger.showSnackBar(
+                                const SnackBar(
+                                    content: Text(
+                                        'Disconnected. Back to the on-device demo.')),
+                              );
+                            },
+                      icon: const Icon(Icons.cloud_off_outlined),
+                      label: const Text('Disconnect'),
+                    ),
+                  ] else ...[
+                    const SizedBox(height: 8),
+                    CheckboxListTile(
+                      contentPadding: EdgeInsets.zero,
+                      controlAffinity: ListTileControlAffinity.leading,
+                      value: _consent,
+                      onChanged: (v) => setState(() => _consent = v ?? false),
+                      title: const Text(
+                        'I understand and agree',
+                        style: TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                      subtitle: const Text(
+                        'I understand my messages, photos, and voice notes I choose '
+                        'to analyse will be sent to the connected service.',
+                      ),
+                    ),
+                    TextField(
+                      controller: _inviteController,
+                      autocorrect: false,
+                      enableSuggestions: false,
+                      decoration: const InputDecoration(
+                        labelText: 'Invite code',
+                        hintText: 'From your clinic or the study team',
+                        border: OutlineInputBorder(),
+                      ),
+                      onChanged: (_) => setState(() {}),
+                    ),
+                    if (c.gatewayError != null) ...[
+                      const SizedBox(height: 10),
+                      Text(
+                        c.gatewayError!,
+                        style: const TextStyle(
+                            color: AppTokens.danger, height: 1.45),
+                      ),
+                    ],
+                    const SizedBox(height: 12),
+                    FilledButton.icon(
+                      onPressed: (!c.gatewayBusy &&
+                              _consent &&
+                              _inviteController.text.trim().isNotEmpty)
+                          ? () async {
+                              final messenger = ScaffoldMessenger.of(context);
+                              final ok = await c
+                                  .connectGateway(_inviteController.text);
+                              if (!mounted) return;
+                              setState(() {
+                                if (ok) {
+                                  _inviteController.clear();
+                                  _consent = false;
+                                }
+                              });
+                              if (ok) {
+                                messenger.showSnackBar(
+                                  const SnackBar(
+                                      content: Text(
+                                          'Connected AI on. New analyses now use the gateway.')),
+                                );
+                              }
+                            }
+                          : null,
+                      icon: c.gatewayBusy
+                          ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.cloud_outlined),
+                      label: Text(c.gatewayBusy ? 'Connecting…' : 'Connect'),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
           const SectionTitle('Advanced · diagnostics'),
           Card(
             child: Column(children: [
@@ -247,10 +394,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     'English and हिन्दी (Hindi) are available now. '
                     '${languageName('or')} is being tested. More Indian languages are on the way, each checked by native speakers first.'),
               ),
-              const ListTile(
-                title: Text('Build'),
-                subtitle: Text(
-                    'MOCK_LOCAL demo build — simulated AI on-device.\nConnected AI is a separate, owner-authorized step.'),
+              ListTile(
+                title: const Text('Build'),
+                subtitle: Text(c.connectedAiActive
+                    ? 'Connected AI (synthetic study mode) via the owner gateway.\nDisconnect any time to return to the on-device demo.'
+                    : 'On-device demo — simulated AI.\nConnected AI is a separate, owner-authorized step.'),
               ),
             ]),
           ),

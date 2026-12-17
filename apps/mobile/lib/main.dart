@@ -1,6 +1,9 @@
-/// Aushadhi AI — MOCK_LOCAL build entry point.
+/// Aushadhi AI — app entry point.
 /// Key material lives in OS secure storage; vault bytes on disk are
-/// AES-256-GCM ciphertext. No network is used in this milestone.
+/// AES-256-GCM ciphertext. Default analysis is the on-device mock; when
+/// built with --dart-define=GATEWAY_URL=https://... the owner-authorized
+/// connected mode (docs/DECISIONS.md D9–D13) becomes available in
+/// Settings → Advanced, and only an enrolled device sends anything.
 library;
 
 import 'dart:convert';
@@ -12,6 +15,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'app_controller.dart';
+import 'data/gateway_ai_provider.dart';
 import 'data/repository.dart';
 import 'data/vault.dart';
 import 'domain/mock_ai_provider.dart';
@@ -69,10 +73,21 @@ Future<AppController> _buildController() async {
   }
 
   final vault = Vault(keyBytes, _FileByteStore(vaultFile));
-  final controller = AppController(
+  late final AppController controller;
+  GatewayClient? gateway;
+  const gatewayUrl = String.fromEnvironment('GATEWAY_URL');
+  if (gatewayUrl.isNotEmpty) {
+    gateway = GatewayClient(
+      baseUrl: gatewayUrl,
+      tokenStore: SecureGatewayTokenStore(storage: secure),
+      mediaResolver: (id) => controller.resolveEvidence(id),
+    );
+  }
+  controller = AppController(
     repo: VaultRepository(vault),
     vault: vault,
     ai: const MockAiProvider(),
+    gateway: gateway,
     alarms: MethodChannelAlarmScheduler(),
     timeZoneId: tz,
     writeEvidence: (id, bytes) async {
