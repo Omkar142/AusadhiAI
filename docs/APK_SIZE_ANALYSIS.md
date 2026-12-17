@@ -1,16 +1,15 @@
-# APK size analysis (measured 2026-12-16, release builds)
+# APK size analysis (measured 2026-12-17, release builds)
 
 ## Variants built
 
 | Artifact | Size | Notes |
 |---|---|---|
-| `app-release.apk` (universal) | 164.8 MB (157.1 MiB) | all ABIs; emulator + any device |
-| `app-arm64-v8a-release.apk` | 69.1 MiB | **recommended sideload for phones** |
-| `app-armeabi-v7a-release.apk` | 57.6 MiB | 32-bit devices |
-| `app-x86_64-release.apk` | 74.4 MiB | emulator |
-| `app-release.aab` | 127.6 MiB | Play serves per-device splits (~arm64 APK size) |
+| `app-release.apk` (universal) | 166,277,761 bytes (158.6 MiB) | all ABIs; emulator + any device; SHA-256 in RELEASE_REPORT |
+| `app-arm64-v8a-release.apk` | 69.6 MiB | **recommended sideload for phones** |
+| `app-armeabi-v7a-release.apk` | 58.1 MiB | 32-bit devices |
+| `app-x86_64-release.apk` | 74.8 MiB | emulator (used for v4 evidence) |
 
-Previous universal APK (pre-voice) was 53.3 MB. Growth +111 MB investigated below — the English model (19.3 MB) is a minority of it.
+Previous universal APK (pre-voice) was 53.3 MB. Growth investigated below — the English model (19.3 MB) is a minority of it. Connected-mode code (gateway client, Settings UI) added <1 MiB (Dart AOT only; no new native deps beyond the already-present http/secure-storage plugins).
 
 ## Universal APK breakdown (uncompressed sums from ZIP listing)
 
@@ -30,7 +29,7 @@ Previous universal APK (pre-voice) was 53.3 MB. Growth +111 MB investigated belo
 
 ## Conclusions / decisions
 
-1. **Per-ABI splits are the immediate win**: arm64 APK 69.1 MiB vs 157.1 MiB
+1. **Per-ABI splits are the immediate win**: arm64 APK 69.6 MiB vs 158.6 MiB
    universal (-56%). Play AAB gives the same per-device result automatically.
 2. **Downloadable packs are the structural win**: `VoicePackDownloader`
    (integrity-verified ZIP packs, `platform/voice_pack_downloader.dart`)

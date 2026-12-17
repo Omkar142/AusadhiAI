@@ -9,9 +9,15 @@ published or deployed.
 
 - `aushadhi-ai-mock-release-debugsigned.apk` (repo root, git-ignored;
   also `apps/mobile/build/app/outputs/flutter-apk/app-release.apk`)
-- Size 164,605,949 bytes (157 MB, all ABIs + bundled English Piper voice)
-  · SHA-256 `5BACFFBF716FB1F4EF74ED5D3A2C9DC131D23C3954580E176BD0D3F50738FD44`
+- Size 166,277,761 bytes (158.6 MiB, all ABIs + bundled English Piper voice)
+  · SHA-256 `FFC7279EEBD0C64ABBA0486189B78D40D614E1197DA5B18A33C5BE928396E19D`
+  Per-ABI splits: arm64-v8a 69.6 MiB · armeabi-v7a 58.1 MiB · x86_64 74.8 MiB
+  (see `docs/APK_SIZE_ANALYSIS.md`). This build was produced **without**
+  `GATEWAY_URL`, so it runs fully on-device; connected mode (D13) activates
+  only in builds compiled with `--dart-define=GATEWAY_URL=https://…`.
 - Evidence: `docs/evidence/screenshots/v3-*`, `screen-recording-v3.mp4`,
+  `docs/evidence/v4/` (2026-12-17: onboarding, chat home, settings incl.
+  Connected AI on-device state, chat→review flow on emulator),
   `docs/UI_UX_CHANGE_REPORT.md` (redesign + QA fixes), `docs/TTS_EVALUATION.md`
 - Debug-signed test artifact (template signing config) — **not** store-ready.
   Owner signing (G6) remains owner-only.
@@ -27,7 +33,7 @@ published or deployed.
 | A2 local vertical slice | PASS (emulator) | typed sample → mock proposal → review → encrypted save → 9 native alarms → intake UI |
 | A3 safety | PASS (synthetic suite) | 16 vectors, adversarial/domain-blocked rejection, no auto-activation; independent clinical review still NOT_RUN (A8) |
 | A4 offline reliability | PARTIAL | emulator alarm registration proven; reboot/time-change/permission-revoked on real device NOT_RUN |
-| A5 AI integration | NOT_RUN | interface ready; live API awaits owner G2/G3 |
+| A5 AI integration | PARTIAL | gateway Worker + app connected-mode client implemented and unit/integration tested credential-free (synthetic); live smoke awaits owner G2/G3 |
 | A6 voice/localisation | PARTIAL | en Piper pack synthesizes+plays offline on emulator (3.1 s full read-back, SHA-verified); hi blocked on IITM license verification + native review; od unsupported (no Piper asset); real-device metrics NOT_RUN |
 | A7 security/privacy | PARTIAL | local encryption + scans pass; independent review/pen test/provider approval NOT_RUN |
 | A8 clinical+language | NOT_RUN | qualified reviewers required; none engaged in this cycle |
@@ -46,6 +52,7 @@ published or deployed.
 4. Engage independent clinical + security reviewers before any real-data pilot (A8).
 
 Known limitations: mock extraction is pattern-based (photo/voice without
-text produce clarifications, not recognition); no TTS pack shipped;
+text produce clarifications, not recognition); English TTS pack ships,
+Hindi/Odia voice still blocked (see TTS_EVALUATION Phase 3 audit);
 exact-alarm permission off by default on modern Android (app degrades
 honestly and labels it); inexact alarms may be batched by the OS.
