@@ -837,7 +837,7 @@ test('createDeps selects mock provider by default and fail-closes on bad Gemini 
   const noKey = createDeps({ PROVIDER: 'gemini' });
   assert.ok(noKey.provider instanceof GeminiProvider);
   assert.equal(noKey.provider.configured, false);
-  assert.equal(noKey.provider.model, 'gemini-4-hydrogen');
+  assert.equal(noKey.provider.model, 'gemini-3.5-flash-lite');
 
   const badModel = createDeps({ PROVIDER: 'gemini', GEMINI_API_KEY: 'k', GEMINI_MODEL: 'bad model!' });
   assert.equal(badModel.provider, null);
@@ -872,7 +872,7 @@ test('GeminiProvider times out and maps errors without leaking details', async (
     (e) => e.code === 'ai_unavailable' && e.status === 503 && e.retryable === false);
 
   const okFetch = async (url, init) => {
-    assert.ok(url.startsWith('https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:generateContent'));
+    assert.ok(url.startsWith('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent'));
     assert.equal(init.redirect, 'error');
     assert.equal(init.headers['x-goog-api-key'], 'k');
     return new Response(JSON.stringify({

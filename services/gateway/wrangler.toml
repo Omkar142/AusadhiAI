@@ -14,15 +14,16 @@ compatibility_date = "2026-12-01"
 # explicit owner approval. Any other value fails closed.
 MODE = "synthetic"
 PROVIDER = "gemini"
-GEMINI_MODEL = "gemini-4-hydrogen"
+GEMINI_MODEL = "gemini-3.5-flash-lite"
 DEVICE_DAILY_CAP = "20"
 DEVICE_DAILY_UNIT_CAP = "160"
 GLOBAL_INFLIGHT_LIMIT = "4"
 ALLOWED_CONSENT_VERSIONS = "v1"
 # IP_DAILY_ENROLL_LIMIT = "10"
 # INVITE_HOURLY_ENROLL_LIMIT = "5"
-# GLOBAL_DAILY_CAP = ""        # REQUIRED for /v1/analyze — set after price review
-# GLOBAL_DAILY_UNIT_CAP = ""   # REQUIRED for /v1/analyze — set after price review
+# GLOBAL_DAILY_CAP = "400"     # REQUIRED for /v1/analyze. Free tier allows 500 RPD
+#                              # for gemini-3.5-flash-lite; 400 leaves retry/smoke margin.
+# GLOBAL_DAILY_UNIT_CAP = "2000" # cost units/day (text 1, image +2, audio +3)
 
 [[d1_databases]]
 binding = "DB"

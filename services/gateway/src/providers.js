@@ -41,7 +41,7 @@ function providerError(code, status, retryable = false) {
 export class GeminiProvider {
   constructor({ apiKey, model, fetchImpl = fetch, timeoutMs = 45000 }) {
     this.apiKey = apiKey;
-    const m = model || 'gemini-4-hydrogen';
+    const m = model || 'gemini-3.5-flash-lite';
     if (!/^[A-Za-z0-9._-]{1,64}$/.test(m)) throw new Error('invalid_model_id');
     this.model = m;
     this.fetchImpl = fetchImpl;

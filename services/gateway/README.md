@@ -95,7 +95,7 @@ npm test        # node --test (auto-discovers test/*.test.js)
 | `ALLOWED_CONSENT_VERSIONS` | Comma-separated accepted consent versions (default `v1`) |
 | `PROVIDER` | `gemini` (production) or `mock` (explicit dev only) |
 | `GEMINI_API_KEY` | Worker secret via `wrangler secret put` — never in git or chat |
-| `GEMINI_MODEL` | Model id override (default pinned `gemini-4-hydrogen`) |
+| `GEMINI_MODEL` | Model id override (default pinned `gemini-3.5-flash-lite`; server-side only — changing it never requires an app rebuild, D14) |
 | `GLOBAL_DAILY_CAP` | Required global requests/day (set after owner price review) |
 | `GLOBAL_DAILY_UNIT_CAP` | Required global cost units/day |
 | `DEVICE_DAILY_CAP` | Per-device requests/day (default 20) |
@@ -114,7 +114,8 @@ The repository is deploy-ready but nothing has been deployed. Owner steps:
 2. `npx wrangler d1 create aushadhi-gateway`, put `database_id` in
    `wrangler.toml`, apply `migrations/0001.sql` with `--remote`.
 3. After price review, set `GLOBAL_DAILY_CAP` / `GLOBAL_DAILY_UNIT_CAP`
-   (staging guidance: 80 requests and 400 units/day).
+   (staging guidance for the free tier: 400 requests and 2000 units/day —
+   below the 500 RPD provider free limit for `gemini-3.5-flash-lite`).
 4. `npx wrangler secret put GEMINI_API_KEY` in the owner terminal (G3).
 5. `npx wrangler deploy`; verify `GET /healthz`.
 6. Mint an invite with `npm run invite` and insert its hash via the printed

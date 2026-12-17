@@ -8,9 +8,11 @@ data in this gate.
 
 ## 0. Reviewed artifact (deploy exactly this code)
 
-- Repo HEAD at review: `810d3ca` (`docs(phase8): …`). Gateway-relevant commits:
-  `85262d3` (Worker + budget/retry/mode gate), `adb4ef7` (text-evidence
-  citation fix), `f8601c5` (app connected-mode client).
+- Deploy from current `main` HEAD (print it with `git rev-parse HEAD` in
+  §0 and report it back). Gateway-relevant commits: `85262d3` (Worker +
+  budget/retry/mode gate), `adb4ef7` (text-evidence citation fix),
+  `f8601c5` (app connected-mode client), and the Flash-Lite model switch
+  (D14). Preferred initial model: `gemini-3.5-flash-lite`.
 - Before deploying, prove the artifact is the reviewed one:
 
 ```powershell
@@ -65,16 +67,17 @@ In `wrangler.toml` `[vars]`, set the two required global caps (currently
 commented out; the Worker fails closed with `503` while they are unset):
 
 ```toml
-GLOBAL_DAILY_CAP = "20"
-GLOBAL_DAILY_UNIT_CAP = "100"
+GLOBAL_DAILY_CAP = "400"
+GLOBAL_DAILY_UNIT_CAP = "2000"
 ```
 
-Rationale: Gemini 4 Hydrogen on the **free tier allows 20 requests/day per
-project** (see §6). A gateway cap above 20 only converts the excess into
-provider `429`s. Unit costs: text = 1, image = +2, audio = +3, so 20
-requests cost at most 80 units; 100 leaves headroom for the single
-charged retry. Everything else stays as reviewed: `MODE = "synthetic"`,
-`PROVIDER = "gemini"`, `GEMINI_MODEL = "gemini-4-hydrogen"`,
+Rationale: `gemini-3.5-flash-lite` on the **free tier allows 500
+requests/day per project** (see §6); 400 leaves margin for retries and
+smoke tests instead of converting the excess into provider `429`s. Unit
+costs: text = 1, image = +2, audio = +3 (worst case 8/request), so 2000
+units covers a media-heavy day while typical text-only traffic uses far
+less. Everything else stays as reviewed: `MODE = "synthetic"`,
+`PROVIDER = "gemini"`, `GEMINI_MODEL = "gemini-3.5-flash-lite"`,
 `DEVICE_DAILY_CAP = "20"`, `DEVICE_DAILY_UNIT_CAP = "160"`,
 `GLOBAL_INFLIGHT_LIMIT = "4"`, `ALLOWED_CONSENT_VERSIONS = "v1"`.
 Do **not** set `ALLOW_MEMORY_STORE` in staging (production must use D1).
@@ -101,21 +104,30 @@ npx wrangler secret list    # must list GEMINI_API_KEY (name only)
 
 Reviewed against Google's current docs (Dec 2026):
 
-- **Model:** `gemini-4-hydrogen` (stable). Inputs: text, image, audio,
-  video, documents. Output: text. Context window 1,048,576 tokens.
-  Structured outputs supported (the gateway requests JSON text and
-  validates the shape itself — no `responseSchema` coupling, D10).
+- **Model:** `gemini-3.5-flash-lite` (stable, July 2026; D14). Inputs:
+  text, image, video, audio, PDF. Output: text. Input limit 1,048,576
+  tokens. Structured outputs supported (the gateway requests JSON text
+  and validates the shape itself — no `responseSchema` coupling, D10).
+  Multimodal coverage is exactly what staging needs: medicine-packaging
+  photos (image in) and voice notes (audio in).
 - **Free tier:** available for this model with no billing attached.
-  Current per-project limits for Gemini 4 Hydrogen free tier:
-  **5 requests/min · 250K input tokens/min · 20 requests/day**
+  Current per-project limits for Gemini 3.5 Flash-Lite free tier:
+  **10 requests/min · 250K input tokens/min · 500 requests/day**
   (resets midnight Pacific). Limits are per project, not per key, and
   Google states they are not guaranteed — your AI Studio rate-limit page
-  is authoritative for your project.
+  is authoritative for your project. (For reference only — billing stays
+  **disabled**: paid list price is $0.30/M input tokens, $2.50/M output.)
+- **Model switching without app rebuilds:** the model is chosen entirely
+  server-side. To try another model later (e.g. `gemini-4-hydrogen`),
+  change `GEMINI_MODEL` in `wrangler.toml`, run `npx wrangler deploy` —
+  installed APKs pick it up on their next request. No new API
+  dependencies are introduced by switching; the provider adapter already
+  validates the model id and fails closed on a bad one.
 - **Free-tier data terms:** content sent on the free tier may be used by
   Google to improve its products. This is precisely why staging runs
   `MODE = "synthetic"` with fictional data only, and why the server
   rejects any `approved_real` request (§8).
-- Our gateway caps (20/day global, 4 in-flight, per-device budgets) sit
+- Our gateway caps (400/day global, 4 in-flight, per-device budgets) sit
   deliberately **below** provider limits so quota is spent by enrolled
   study devices only, never by anonymous traffic.
 
