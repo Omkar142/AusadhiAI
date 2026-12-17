@@ -760,6 +760,28 @@ test('503 detail distinguishes key-missing, invalid-model, upstream HTTP, and ne
     assert.deepEqual(await res.json(), { error: 'ai_unavailable', detail: 'provider_network' });
     assert.equal(provider.calls, 1);
   }
+  // Sanitized error name is appended when the provider captured one.
+  {
+    const err = Object.assign(new Error('ai_unavailable'), {
+      code: 'ai_unavailable', status: 503, network: true, errName: 'TypeError',
+    });
+    const provider = new ScriptedProvider([err]);
+    const { handler } = makeGateway({ provider });
+    const token = await enroll(handler);
+    const res = await postJson(handler, '/v1/analyze', analyzeBody(), token);
+    assert.equal(res.status, 503);
+    assert.deepEqual(await res.json(), { error: 'ai_unavailable', detail: 'provider_network:TypeError' });
+    assert.equal(provider.calls, 1);
+  }
+});
+
+test('GeminiProvider transport throw is classified network with sanitized errName', async () => {
+  const p = new GeminiProvider({
+    apiKey: 'k',
+    fetchImpl: async () => { throw new TypeError('fetch failed'); },
+  });
+  await assert.rejects(() => p.analyze({ text: 'hi', media: [], context: [] }),
+    (e) => e.code === 'ai_unavailable' && e.status === 503 && e.network === true && e.errName === 'TypeError');
 });
 
 test('revoke invalidates the token', async () => {

@@ -42,12 +42,15 @@ function providerError(code, status, retryable = false, extra = {}) {
 }
 
 export class GeminiProvider {
-  constructor({ apiKey, model, fetchImpl = fetch, timeoutMs = 45000 }) {
+  constructor({ apiKey, model, fetchImpl, timeoutMs = 45000 }) {
     this.apiKey = apiKey;
     const m = model || 'gemini-3.5-flash-lite';
     if (!/^[A-Za-z0-9._-]{1,64}$/.test(m)) throw new Error('invalid_model_id');
     this.model = m;
-    this.fetchImpl = fetchImpl;
+    // Bind-safe default: calling a detached global fetch as a method can
+    // throw in some runtimes (Illegal invocation); always invoke fetch as
+    // a free function. Injected fetchImpl (tests) is used verbatim.
+    this.fetchImpl = fetchImpl || ((url, init) => fetch(url, init));
     this.timeoutMs = timeoutMs;
   }
 
@@ -99,7 +102,10 @@ export class GeminiProvider {
       if (err?.name === 'TimeoutError' || err?.name === 'AbortError') {
         throw providerError('ai_timeout', 504);
       }
-      throw providerError('ai_unavailable', 503, false, { network: true });
+      const errName = typeof err?.name === 'string' && /^[A-Za-z0-9_]+$/.test(err.name)
+        ? err.name
+        : undefined;
+      throw providerError('ai_unavailable', 503, false, { network: true, errName });
     } finally {
       clearTimeout(timer);
     }

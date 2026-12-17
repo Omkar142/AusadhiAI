@@ -94,7 +94,11 @@ function failureDetail(failure) {
   if (failure.code === 'provider_not_configured') return 'key_missing';
   if (failure.code === 'malformed_output') return 'malformed_output';
   if (failure.status === 504 || failure.code === 'ai_timeout') return 'provider_timeout';
-  if (failure.network === true) return 'provider_network';
+  if (failure.network === true) {
+    return typeof failure.errName === 'string' && /^[A-Za-z0-9_]+$/.test(failure.errName)
+      ? `provider_network:${failure.errName}`
+      : 'provider_network';
+  }
   if (Number.isInteger(failure.upstreamStatus)) return `provider_http_${failure.upstreamStatus}`;
   return 'provider_error';
 }
