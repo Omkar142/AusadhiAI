@@ -86,3 +86,22 @@ download pipeline is exercised with that exact pack, and (c) native-speaker
 pronunciation review passes for critical tokens. The downloadable-pack
 machinery (`voice_pack_downloader.dart`, manifest + SHA-256 verification)
 already supports this without code changes.
+
+## Continuation note (2026-12-17, G2/G3 gate) — local-only, no paid voice APIs
+
+- **Hindi:** the candidate remains `hi_IN-rohan-medium` (recently retrained
+  from the CC0 `nl_BE-rdh` base, which shortens the license chain). A
+  sherpa int8 asset (~21 MB) was already downloaded/extracted in an earlier
+  spike, so pack plumbing is proven; what remains is non-engineering:
+  owner/legal read of the IITM IndicTTS license PDF (royalty-free but
+  customer resale/sublicense/reverse-engineering barred; IITM notice
+  required) and native-speaker pronunciation sign-off on critical tokens
+  (numbers, mg/ml, tablet, with-food/before relations, weekday names).
+  `pratham`/`priyamvada` stay excluded (CC-BY-NC-SA). No cloud/paid TTS
+  will be substituted.
+- **Odia:** no Piper/sherpa VITS voice exists. AI4Bharat's Indic
+  Parler-TTS (Apache-2.0) is 938M params (~2.5 GB at 8-bit incl. runtime)
+  and upstream now recommends its Indic-Speak successor. Feasibility path
+  stays local-only: monitor for a quantized ONNX Indic-Speak or a
+  community VITS Odia voice small enough for 3–4 GB phones; until then
+  Odia is text-framework only and `speakApproved` honestly returns false.

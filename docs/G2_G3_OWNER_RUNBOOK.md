@@ -1,0 +1,217 @@
+# G2/G3 owner runbook — connected-synthetic staging deployment
+
+**Scope:** everything below is performed by the owner in their own terminal /
+dashboards. The coding agent never sees or handles any credential, invite,
+token, or key. **Never paste a secret, invite, token, or API key into chat,
+git, or screenshots.** Synthetic (fictional) data only — never real patient
+data in this gate.
+
+## 0. Reviewed artifact (deploy exactly this code)
+
+- Repo HEAD at review: `810d3ca` (`docs(phase8): …`). Gateway-relevant commits:
+  `85262d3` (Worker + budget/retry/mode gate), `adb4ef7` (text-evidence
+  citation fix), `f8601c5` (app connected-mode client).
+- Before deploying, prove the artifact is the reviewed one:
+
+```powershell
+cd <repo>\services\gateway
+git rev-parse HEAD          # note this SHA; report it back after deploy
+npm test                    # must print: pass 40, fail 0 (Node >= 22)
+```
+
+- You will make exactly two owner-local edits before deploy (D1 `database_id`
+  and the two global caps, §4). Commit them as
+  `chore(gateway): staging D1 binding and free-tier caps` — that commit
+  becomes the deployed SHA. No other code changes.
+
+## 1. Prerequisites
+
+- Cloudflare account (free plan is sufficient for staging) and a browser
+  session for `wrangler login`.
+- Google AI Studio project with a Gemini API key
+  (https://aistudio.google.com/apikey) on the **free tier** (no billing —
+  see §6 for what that implies).
+- Node.js ≥ 22 locally (Wrangler runs via `npx`; the gateway has zero
+  runtime dependencies, nothing to `npm install` for production).
+
+## 2. G2 — Cloudflare login
+
+```powershell
+cd <repo>\services\gateway
+npx wrangler login        # opens browser; approve access for your account only
+npx wrangler whoami       # confirm it is your personal/study account
+```
+
+## 3. Database binding (D1)
+
+```powershell
+npx wrangler d1 create aushadhi-gateway
+```
+
+Wrangler prints a `database_id`. Paste it into `wrangler.toml` (line 30,
+replacing `REPLACE_WITH_D1_DATABASE_ID`). The binding name must stay `DB`
+(the code reads `env.DB`). Then apply the schema:
+
+```powershell
+npx wrangler d1 migrations apply aushadhi-gateway --remote
+```
+
+Expected tables: `invites`, `tokens`, `counters`, `leases`, `ledger`
+(metadata only — hashes, counters, digests; no prompts/media/proposals).
+
+## 4. Staging variables (free-tier sizing — important)
+
+In `wrangler.toml` `[vars]`, set the two required global caps (currently
+commented out; the Worker fails closed with `503` while they are unset):
+
+```toml
+GLOBAL_DAILY_CAP = "20"
+GLOBAL_DAILY_UNIT_CAP = "100"
+```
+
+Rationale: Gemini 4 Hydrogen on the **free tier allows 20 requests/day per
+project** (see §6). A gateway cap above 20 only converts the excess into
+provider `429`s. Unit costs: text = 1, image = +2, audio = +3, so 20
+requests cost at most 80 units; 100 leaves headroom for the single
+charged retry. Everything else stays as reviewed: `MODE = "synthetic"`,
+`PROVIDER = "gemini"`, `GEMINI_MODEL = "gemini-4-hydrogen"`,
+`DEVICE_DAILY_CAP = "20"`, `DEVICE_DAILY_UNIT_CAP = "160"`,
+`GLOBAL_INFLIGHT_LIMIT = "4"`, `ALLOWED_CONSENT_VERSIONS = "v1"`.
+Do **not** set `ALLOW_MEMORY_STORE` in staging (production must use D1).
+
+## 5. G3 — API key secret (your terminal only)
+
+1. Create/copy the key in Google AI Studio → API keys. Treat it like a
+   password; **do not show it to anyone or any agent**.
+2. In your terminal (from `services\gateway`):
+
+```powershell
+npx wrangler secret put GEMINI_API_KEY
+```
+
+   Wrangler prompts; paste the key into that prompt only. It is stored as a
+   Worker secret — never in git, never in `wrangler.toml`.
+3. Verify presence without revealing it:
+
+```powershell
+npx wrangler secret list    # must list GEMINI_API_KEY (name only)
+```
+
+## 6. Model, modalities, free-tier eligibility
+
+Reviewed against Google's current docs (Dec 2026):
+
+- **Model:** `gemini-4-hydrogen` (stable). Inputs: text, image, audio,
+  video, documents. Output: text. Context window 1,048,576 tokens.
+  Structured outputs supported (the gateway requests JSON text and
+  validates the shape itself — no `responseSchema` coupling, D10).
+- **Free tier:** available for this model with no billing attached.
+  Current per-project limits for Gemini 4 Hydrogen free tier:
+  **5 requests/min · 250K input tokens/min · 20 requests/day**
+  (resets midnight Pacific). Limits are per project, not per key, and
+  Google states they are not guaranteed — your AI Studio rate-limit page
+  is authoritative for your project.
+- **Free-tier data terms:** content sent on the free tier may be used by
+  Google to improve its products. This is precisely why staging runs
+  `MODE = "synthetic"` with fictional data only, and why the server
+  rejects any `approved_real` request (§8).
+- Our gateway caps (20/day global, 4 in-flight, per-device budgets) sit
+  deliberately **below** provider limits so quota is spent by enrolled
+  study devices only, never by anonymous traffic.
+
+## 7. Deploy and verify
+
+```powershell
+npx wrangler deploy
+```
+
+Save the deployed URL (format
+`https://aushadhi-gateway.<your-subdomain>.workers.dev`). Verify:
+
+```powershell
+curl.exe https://aushadhi-gateway.<your-subdomain>.workers.dev/healthz
+# expect: {"ok":true}
+```
+
+### Private enrollment smoke (your terminal, fictional data only)
+
+```powershell
+npm run invite
+# prints invite ONCE + a wrangler d1 execute INSERT command.
+# Run the printed INSERT exactly as shown (hash only is stored).
+```
+
+Then enroll a device and make one synthetic analysis (replace placeholders):
+
+```powershell
+curl.exe -X POST https://<gateway>/v1/enroll -H "Content-Type: application/json" `
+  -d "{\"invite\":\"<invite>\",\"device_id\":\"owner-smoke-001\"}"
+# expect: {"token":"…","expires_at":…}   (30-day token; keep it in your terminal only)
+
+curl.exe -X POST https://<gateway>/v1/analyze `
+  -H "Authorization: Bearer <token>" -H "Content-Type: application/json" `
+  -d "{\"schema_version\":\"1.1\",\"request_id\":\"11111111-1111-4111-8111-111111111111\",\"draft_revision\":0,\"evidence_snapshot_id\":\"smoke-1\",\"locale_hint\":\"en\",\"mode\":\"synthetic\",\"text\":\"Metformin 500 mg daily\",\"media\":[],\"context\":[],\"consent_version\":\"v1\"}"
+# expect: HTTP 200 with a validated proposal JSON (schema_version 1.1)
+```
+
+Optional negative checks (all must hold):
+`GET /v1/analyze` without token → `401`;
+same `request_id` twice → second call `409` (provider not re-invoked);
+body `mode:"approved_real"` → `422`.
+
+### App enrollment (private device access)
+
+```powershell
+cd <repo>\apps\mobile
+flutter build apk --release --dart-define=GATEWAY_URL=https://<gateway>
+```
+
+Install that APK, open **Settings → Connected AI (owner-authorized)**,
+tick the consent box, paste a freshly minted invite, tap **Connect**.
+The device id is auto-generated and persisted encrypted; the token is
+stored in Android Keystore-backed secure storage. Disconnect any time
+from the same screen (revokes server-side too).
+
+## 8. Security confirmations (verified in source at `810d3ca`)
+
+| Property | Mechanism | Source |
+|---|---|---|
+| Authentication | One-time invites consumed atomically (atomic `consumeInvite`); opaque 30-day bearer tokens stored **hashed** (`sha256Hex`), expiry + revocation checked per request; generic `401` for every enroll/auth failure | `src/index.js`, `src/store.js` |
+| Atomic quota | Reservation-first budget: D1 `batch` with `CHECK (n >= 0)` aborts over-limit increments atomically; device/global request+unit caps, 60 s in-flight leases; timeouts charged, one charged retry max | `src/store.js`, `migrations/0001.sql`, D11 |
+| Request validation | Strict allow-list body/media/context keys (extras → `422`); streamed 10 MiB cap (Content-Length never trusted); magic-byte MIME sniffing + pixel/dimension/duration caps; consent-version allow-list; server `MODE` gate rejects `approved_real` in synthetic staging | `src/validate.js`, D12 |
+| Replay protection | Metadata-only ledger keyed by `request_id` digest (24 h TTL): duplicate → `409` without re-invoking the model; invites single-use; tokens revocable | `src/store.js`, `src/index.js` |
+| Logging restrictions | No `console.*` anywhere in `src/`; observability disabled in `wrangler.toml`; D1 stores only hashes/counters/digests — no prompts, media, proposals, or health content | `wrangler.toml`, `src/*`, `migrations/0001.sql` |
+| Outbound destinations | Exactly one: `https://generativelanguage.googleapis.com` (official Gemini host). No other fetch targets, no webhooks, no analytics | `src/providers.js:31` |
+| Fail-closed defaults | Unset global caps, invalid `MODE`, missing `GEMINI_API_KEY`, or missing store binding → `503` with zero provider calls | `src/index.js` |
+
+## 9. Emergency shutdown ladder (fastest first)
+
+1. **Stop inference immediately (seconds):**
+   `npx wrangler secret delete GEMINI_API_KEY` — provider calls now fail
+   closed (`503`); enrollment/analyze stop serving AI. (Gets a fresh key
+   later via §5.)
+2. **Fail-close by config:** set `MODE = "local"` (or delete the two
+   `GLOBAL_*` caps) in `wrangler.toml` and `npx wrangler deploy` → all
+   analyze calls return `503` before any reservation.
+3. **Revoke a device:** app Settings → Disconnect, or
+   `POST /v1/revoke` with that device's token; nuclear option in D1:
+   `UPDATE tokens SET revoked = 1` (optionally all rows).
+4. **Rotate the provider key:** Google AI Studio → delete/recreate the
+   key, then §5 again. Old key is dead everywhere instantly.
+5. **Remove the Worker entirely:** `npx wrangler delete` (or Cloudflare
+   dashboard → Workers → `aushadhi-gateway` → Delete). Dropping staging
+   data: `npx wrangler d1 delete aushadhi-gateway`.
+6. The app side needs no action: a dead gateway surfaces template errors,
+   keeps the user's message, and the on-device demo keeps working.
+
+## 10. After you confirm G2/G3
+
+Report back (no secrets!): deployed commit SHA, Worker URL, and smoke
+results (healthz/enroll/analyze/401/409/422 outcomes). Then the agent runs
+the connected-synthetic integration suite against **your** staging gateway:
+real medicine-packaging photos (fictional packaging), voice notes,
+multilingual (en/hi) conversation, contextual clarification, structured
+extraction → explicit confirmation → local TTS + offline reminders, and
+delivers a connected-mode APK with full evidence. Real patient data,
+billing enablement, publishing, and any control weakening remain out of
+scope.
