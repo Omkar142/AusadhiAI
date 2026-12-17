@@ -18,8 +18,18 @@ data in this gate.
 ```powershell
 cd <repo>\services\gateway
 git rev-parse HEAD          # note this SHA; report it back after deploy
-npm test                    # must print: pass 40, fail 0 (Node >= 22)
+npm ci                      # installs pinned wrangler 4.170.0 from package-lock.json (Node >= 22.12)
+npm test                    # must print: pass 40, fail 0
+npx wrangler --version      # must print 4.170.0 — never an unpinned latest
 ```
+
+Cloudflare's GitHub-triggered build runs `npx wrangler deploy` at the
+**repository root**, which intentionally has no `wrangler.toml` (observed
+failure 2026-12-17: "Could not detect a directory containing static
+files"). That failure is the control working as designed: **pushes must
+never auto-deploy**. Disable the automatic build in the dashboard before
+proceeding (§7, first step). The only deploy path is the manual sequence
+below, from `services\gateway`.
 
 - You will make exactly two owner-local edits before deploy (D1 `database_id`
   and the two global caps, §4). Commit them as
@@ -82,7 +92,11 @@ less. Everything else stays as reviewed: `MODE = "synthetic"`,
 `GLOBAL_INFLIGHT_LIMIT = "4"`, `ALLOWED_CONSENT_VERSIONS = "v1"`.
 Do **not** set `ALLOW_MEMORY_STORE` in staging (production must use D1).
 
-## 5. G3 — API key secret (your terminal only)
+## 5. G3 — API key secret (your terminal only, AFTER §7 healthz passes)
+
+Order matters: deploy and verify the Worker first (§7), **then** add the
+key. Until the key exists the Worker serves `/healthz` but fails closed
+(`503`) on analyze — exactly the safe pre-secret state.
 
 1. Create/copy the key in Google AI Studio → API keys. Treat it like a
    password; **do not show it to anyone or any agent**.
@@ -131,19 +145,38 @@ Reviewed against Google's current docs (Dec 2026):
   deliberately **below** provider limits so quota is spent by enrolled
   study devices only, never by anonymous traffic.
 
-## 7. Deploy and verify
+## 7. Disable automatic builds, then deploy and verify
+
+**First — Cloudflare dashboard:** Workers & Pages → `ausadhiai` →
+Settings → Build (or "Deployments"/Git integration) → **disconnect the
+Git repository / turn off automatic deployments**. Leave it manual-only:
+a push must never reach production without your review, the pinned
+tooling below, and the pre-deploy test run. (If you ever re-enable Git
+builds, set the build root directory to `services/gateway` — the root
+`npx wrangler deploy` failure on 2026-12-17 was exactly this mispointing.)
+
+The Worker `name` in `wrangler.toml` is `ausadhiai`, matching your
+existing dashboard Worker: deploying updates that Worker in place
+(script + vars from `wrangler.toml`; existing secrets are preserved).
+Before the first deploy, glance at the dashboard Worker's Variables
+section — anything set there manually will be overwritten by
+`wrangler.toml` on deploy, so `wrangler.toml` is the source of truth.
 
 ```powershell
 npx wrangler deploy
 ```
 
 Save the deployed URL (format
-`https://aushadhi-gateway.<your-subdomain>.workers.dev`). Verify:
+`https://ausadhiai.<your-subdomain>.workers.dev`). Verify **before**
+adding any secret:
 
 ```powershell
-curl.exe https://aushadhi-gateway.<your-subdomain>.workers.dev/healthz
+curl.exe https://ausadhiai.<your-subdomain>.workers.dev/healthz
 # expect: {"ok":true}
 ```
+
+Only now run §5 (`wrangler secret put GEMINI_API_KEY`), then re-check
+`/healthz` and continue with the enrollment smoke below.
 
 ### Private enrollment smoke (your terminal, fictional data only)
 
@@ -211,7 +244,7 @@ from the same screen (revokes server-side too).
 4. **Rotate the provider key:** Google AI Studio → delete/recreate the
    key, then §5 again. Old key is dead everywhere instantly.
 5. **Remove the Worker entirely:** `npx wrangler delete` (or Cloudflare
-   dashboard → Workers → `aushadhi-gateway` → Delete). Dropping staging
+   dashboard → Workers → `ausadhiai` → Delete). Dropping staging
    data: `npx wrangler d1 delete aushadhi-gateway`.
 6. The app side needs no action: a dead gateway surfaces template errors,
    keeps the user's message, and the on-device demo keeps working.

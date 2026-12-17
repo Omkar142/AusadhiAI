@@ -5,7 +5,7 @@
 # review; the worker fails closed (503 ai_unavailable, zero provider calls)
 # while they are missing.
 
-name = "aushadhi-gateway"
+name = "ausadhiai"
 main = "src/index.js"
 compatibility_date = "2026-12-01"
 
