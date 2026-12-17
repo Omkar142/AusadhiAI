@@ -51,3 +51,38 @@ English pack now ships and synthesizes offline on device:
 **A6 = PARTIAL**: English offline synthesis+playback proven on emulator
 with integrity-verified pack; Hindi blocked on license+review; real-device
 latency/memory/battery and pronunciation review still NOT_RUN.
+
+## Phase 3 research update (2026-12-17): Indic voice catalogue audit
+
+Desk audit of the current Piper catalogue (rhasspy/piper-voices + OHF-Voice
+catalogue, sherpa-onnx releases) and AI4Bharat releases. Per-voice
+`MODEL_CARD` license text governs; summaries below must be re-verified
+against the card before any pack is bundled or offered for download.
+
+| Locale | Piper voices found | License posture | Verdict |
+|---|---|---|---|
+| hi | rohan-medium (IITM IndicTTS corpus; finetuned from CC0 rdh base); pratham, priyamvada | rohan: IITM IndicTTS license — royalty-free, permits owning/selling what you build, but end customers may not resell/sublicense/reverse-engineer; IITM copyright notice must be kept. pratham/priyamvada: CC-BY-NC-SA-4.0 (non-commercial) | rohan = only candidate; blocked on reading the IITM license PDF in full + native-speaker pronunciation review. pratham/priyamvada excluded (NC) |
+| te | maya-medium (IITM), padmavathi-medium, venkatesh-medium, google-medium | maya: IITM (as above). padmavathi: CC-BY-4.0 | padmavathi = clean candidate if a future te pack is scoped; nothing shipped now (te UI/templates are framework-only) |
+| bn | bn_BD-google-medium | CC-BY-SA-4.0 | Candidate for a future bn pack; nothing shipped now |
+| mr | mr_IN-google-medium | CC-BY-SA-4.0 | Candidate; nothing shipped now |
+| ml | arjun, meera (IITM), google-medium | arjun/meera: IITM | google variant needs MODEL_CARD audit first |
+| gu, kn, ta | google-medium voices added in the 2026 catalogue refresh | License per MODEL_CARD — not yet audited | Audit before any candidate claim |
+| ne | chitwan, google (x_low/medium) | Per MODEL_CARD | Backlog |
+| or | **none in Piper/sherpa catalogue** | — | See below |
+
+Odia: AI4Bharat Indic Parler-TTS officially speaks Odia (speakers Manas,
+Debjani; native-speaker score ~89%) under Apache-2.0, but it is a 938M
+parameter model (3.8 GB fp32; ~0.9 GB at 8-bit weights alone, ~2.5 GB with
+runtime) on a transformers-style runtime, not a sherpa VITS pack. That is
+far outside the 3–4 GB phone budget and the current engine; shipping it
+would need a quantization/distillation spike plus Android runtime work.
+**Odia voice stays unsupported**; AI4Bharat now points to its newer
+Indic-Speak line, which should be the subject of any future spike.
+
+Decision (unchanged ship state, now evidence-backed): English bundled pack
+ships; no Indic pack ships until (a) its MODEL_CARD license is read in full
+and pinned in `DEPENDENCIES_AND_LICENSES.md`, (b) the verify-then-install
+download pipeline is exercised with that exact pack, and (c) native-speaker
+pronunciation review passes for critical tokens. The downloadable-pack
+machinery (`voice_pack_downloader.dart`, manifest + SHA-256 verification)
+already supports this without code changes.
