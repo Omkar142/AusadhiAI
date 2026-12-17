@@ -24,9 +24,9 @@ ALLOWED_CONSENT_VERSIONS = "v1"
 # Invites stay single-use, hashed, and short-lived regardless.
 IP_DAILY_ENROLL_LIMIT = "50"
 # INVITE_HOURLY_ENROLL_LIMIT = "5"
-# GLOBAL_DAILY_CAP = "400"     # REQUIRED for /v1/analyze. Free tier allows 500 RPD
-#                              # for gemini-3.5-flash-lite; 400 leaves retry/smoke margin.
-# GLOBAL_DAILY_UNIT_CAP = "2000" # cost units/day (text 1, image +2, audio +3)
+GLOBAL_DAILY_CAP = "400"        # REQUIRED for /v1/analyze. Free tier allows 500 RPD for
+                                # gemini-3.5-flash-lite; 400 leaves retry/smoke margin (D14).
+GLOBAL_DAILY_UNIT_CAP = "2000"  # cost units/day (text 1, image +2, audio +3)
 
 [[d1_databases]]
 binding = "DB"
