@@ -8,6 +8,10 @@
 name = "ausadhiai"
 main = "src/index.js"
 compatibility_date = "2026-12-01"
+# Required so workerd accepts redirect:"error" in the provider fetch
+# (without it the fetch throws TypeError before any request is sent).
+# Redirects are never followed carrying the Gemini API key.
+compatibility_flags = ["fetch_redirect_error"]
 
 [vars]
 # "synthetic" accepts only synthetic requests; "approved_real" requires

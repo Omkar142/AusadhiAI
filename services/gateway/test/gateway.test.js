@@ -775,6 +775,18 @@ test('503 detail distinguishes key-missing, invalid-model, upstream HTTP, and ne
   }
 });
 
+test('wrangler.toml enables fetch_redirect_error required by redirect:error provider fetch', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { fileURLToPath } = await import('node:url');
+  const { dirname, join } = await import('node:path');
+  const toml = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'wrangler.toml'), 'utf8');
+  // workerd throws TypeError before sending the request when redirect:'error'
+  // is used without this compatibility flag (deployed-verified root cause).
+  assert.match(toml, /compatibility_flags\s*=\s*\[[^\]]*"fetch_redirect_error"/);
+  const providers = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'providers.js'), 'utf8');
+  assert.match(providers, /redirect:\s*'error'/);
+});
+
 test('GeminiProvider transport throw is classified network with sanitized errName', async () => {
   const p = new GeminiProvider({
     apiKey: 'k',
