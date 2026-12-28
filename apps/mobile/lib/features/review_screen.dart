@@ -155,6 +155,26 @@ class _ReviewScreenState extends State<ReviewScreen> {
                   style: const TextStyle(fontSize: 15, height: 1.45),
                 ),
               ),
+              Card(
+                color: AppTokens.mint.withValues(alpha: 0.35),
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                            locale == 'hi' ? 'सहेजने के लिए:' : 'How to save:',
+                            style: const TextStyle(
+                                fontWeight: FontWeight.w800, fontSize: 16)),
+                        const SizedBox(height: 6),
+                        Text(
+                            locale == 'hi'
+                                ? '1. नीचे Medicine में दवा का नाम जांचें।\n2. Each dose के नीचे dose time जोड़कर How much, Unit, How taken, Food timing और Alert time भरें।\n3. Start date और End date चुनें — या Reported as ongoing चालू करें। Repeat में पहले से चुना दिखे फिर भी पूछा जाए तो dropdown खोलकर फिर से चुनें।\n4. Still needed में कुछ न बचे तब Confirm & save दबाएं।'
+                                : '1. Check the medicine name under Medicine below.\n2. Under Each dose, add a dose time, then fill How much, Unit, How taken, Food timing, and Alert time.\n3. Choose the start date and an end date — or switch on Reported as ongoing. If Repeat already shows a choice but Still needed still asks how often, open it and choose again.\n4. When nothing is left under Still needed, tap Confirm & save.',
+                            style: const TextStyle(fontSize: 14.5, height: 1.45)),
+                      ]),
+                ),
+              ),
               const SectionTitle('Medicine'),
               Card(
                 child: Padding(
@@ -197,19 +217,37 @@ class _ReviewScreenState extends State<ReviewScreen> {
                 ),
               ),
               const SectionHeader('Each dose'),
+              if (f.administrations.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                  child: Text(
+                      locale == 'hi'
+                          ? 'अभी कोई dose नहीं जुड़ी है — नीचे “Add another dose time” दबाकर dose जोड़ें, फिर How much, Unit, How taken, Food timing और Alert time भरें।'
+                          : 'No dose added yet — tap “Add another dose time” below, then fill in How much, Unit, How taken, Food timing, and Alert time for that dose.',
+                      style: const TextStyle(fontSize: 14, height: 1.4)),
+                ),
               for (final slot in f.administrations)
                 _SlotCard(
                   slot: slot,
+                  locale: locale,
                   onChanged: (updated, field, excerpt) =>
                       _apply((d) => _editSlot(d, slot.slotRef, (_) => updated),
                           field, excerpt),
                   onPickTime: () => _pickTime(slot),
+                  onRemove: () => _apply(
+                      (d) => _editFields(
+                          d,
+                          (x) => x.copyWith(administrations: x.administrations
+                              .where((a) => a.slotRef != slot.slotRef)
+                              .toList())),
+                      '',
+                      ''),
                 ),
-              Align(
-                alignment: Alignment.centerLeft,
-                child: Padding(
-                  padding: const EdgeInsets.only(left: 16),
-                  child: TextButton.icon(
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                child: SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.tonalIcon(
                     onPressed: () {
                       final ref = 'slot${f.administrations.length + 1}';
                       _apply(
@@ -379,8 +417,8 @@ class _ReviewScreenState extends State<ReviewScreen> {
                     padding: const EdgeInsets.all(16),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
-                      children: c.pendingBlockers
-                          .map((b) => Padding(
+                      children: dedupeBlockerTexts(c.pendingBlockers, locale)
+                          .map((text) => Padding(
                                 padding: const EdgeInsets.symmetric(vertical: 3),
                                 child: Row(
                                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -388,7 +426,7 @@ class _ReviewScreenState extends State<ReviewScreen> {
                                       const Icon(Icons.error_outline,
                                           size: 18, color: AppTokens.amber),
                                       const SizedBox(width: 8),
-                                      Expanded(child: Text(blockerText(b, locale))),
+                                      Expanded(child: Text(text)),
                                     ]),
                               ))
                           .toList(),
@@ -409,16 +447,30 @@ class _ReviewScreenState extends State<ReviewScreen> {
         ),
         SafeArea(
           top: false,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-            child: FilledButton.icon(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+                child: Text(reviewSaveGuidance(c.pendingBlockers, locale),
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                        fontSize: 13.5,
+                        color: c.canConfirm
+                            ? AppTokens.emeraldDeep
+                            : AppTokens.amber)),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                child: FilledButton.icon(
               onPressed: c.canConfirm
                   ? () async {
                       final ok = await c.confirmAndSave();
                       if (!context.mounted) return;
                       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
                         content: Text(ok
-                            ? 'Saved privately — offline reminders are set.'
+                            ? (c.notice ??
+                                'Saved privately — offline reminders are set.')
                             : 'Not saved yet — complete the items above.'),
                       ));
                       if (ok) Navigator.of(context).pop();
@@ -428,7 +480,9 @@ class _ReviewScreenState extends State<ReviewScreen> {
               label: Text(c.canConfirm
                   ? 'Confirm & save exactly as shown'
                   : 'Confirm — complete the items above first'),
-            ),
+                ),
+              ),
+            ],
           ),
         ),
       ]),
@@ -439,12 +493,16 @@ class _ReviewScreenState extends State<ReviewScreen> {
 class _SlotCard extends StatefulWidget {
   const _SlotCard({
     required this.slot,
+    required this.locale,
     required this.onChanged,
     required this.onPickTime,
+    required this.onRemove,
   });
   final AdministrationSlot slot;
+  final String locale;
   final void Function(AdministrationSlot, String field, String excerpt) onChanged;
   final VoidCallback onPickTime;
+  final VoidCallback onRemove;
   @override
   State<_SlotCard> createState() => _SlotCardState();
 }
@@ -465,13 +523,19 @@ class _SlotCardState extends State<_SlotCard> {
   @override
   void didUpdateWidget(_SlotCard old) {
     super.didUpdateWidget(old);
-    if (old.slot.doseQuantity != widget.slot.doseQuantity) {
+    // Only touch controllers when the draft value actually differs from
+    // what the field already shows — reassigning .text on every parent
+    // rebuild resets the cursor while the patient is typing.
+    if (old.slot.doseQuantity != widget.slot.doseQuantity &&
+        _qty.text != (widget.slot.doseQuantity ?? '')) {
       _qty.text = widget.slot.doseQuantity ?? '';
     }
-    if (old.slot.doseUnit != widget.slot.doseUnit) {
+    if (old.slot.doseUnit != widget.slot.doseUnit &&
+        _unit.text != (widget.slot.doseUnit ?? '')) {
       _unit.text = widget.slot.doseUnit ?? '';
     }
-    if (old.slot.route != widget.slot.route) {
+    if (old.slot.route != widget.slot.route &&
+        _route.text != (widget.slot.route ?? '')) {
       _route.text = widget.slot.route ?? '';
     }
   }
@@ -481,6 +545,8 @@ class _SlotCardState extends State<_SlotCard> {
   @override
   Widget build(BuildContext context) {
     final slot = widget.slot;
+    final missing = slotMissingTexts(slot, widget.locale);
+    final slotComplete = missing.isEmpty;
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(16),
@@ -499,6 +565,29 @@ class _SlotCardState extends State<_SlotCard> {
             const Spacer(),
             if (slot.alertLocalTime != null)
               Chip(label: Text(slot.alertLocalTime!)),
+            const SizedBox(width: 8),
+            Chip(
+              avatar: Icon(
+                  slotComplete ? Icons.check_circle : Icons.error_outline,
+                  size: 16,
+                  color:
+                      slotComplete ? AppTokens.emeraldDeep : AppTokens.amber),
+              label: Text(slotComplete
+                  ? (widget.locale == 'hi' ? 'खुराक पूरी है' : 'Dose complete')
+                  : (widget.locale == 'hi'
+                      ? 'खुराक अधूरी है'
+                      : 'Dose incomplete')),
+              backgroundColor: slotComplete
+                  ? AppTokens.mint
+                  : AppTokens.amber.withValues(alpha: 0.15),
+            ),
+            IconButton(
+              tooltip: widget.locale == 'hi'
+                  ? 'यह dose हटाएं'
+                  : 'Remove this dose',
+              icon: const Icon(Icons.delete_outline),
+              onPressed: widget.onRemove,
+            ),
           ]),
           const SizedBox(height: 14),
           Row(children: [
@@ -530,6 +619,18 @@ class _SlotCardState extends State<_SlotCard> {
             onChanged: (v) => widget.onChanged(
                 slot.copyWith(route: v.trim()), '$_base.route', v.trim()),
           ),
+          const SizedBox(height: 8),
+          Wrap(spacing: 8, runSpacing: 8, children: [
+            for (final v in const ['oral', 'injection', 'topical', 'inhalation'])
+              ChoiceChip(
+                label: Text(routeLabel(v, widget.locale)),
+                selected: slot.route == v,
+                onSelected: (sel) => widget.onChanged(
+                    slot.copyWith(route: sel ? v : ''),
+                    '$_base.route',
+                    sel ? routeLabel(v, widget.locale) : ''),
+              ),
+          ]),
           const SizedBox(height: 12),
           DropdownButtonFormField<MealRelation>(
             initialValue:
@@ -557,6 +658,14 @@ class _SlotCardState extends State<_SlotCard> {
                 ? 'Choose alert time'
                 : 'Alert at ${slot.alertLocalTime}'),
           ),
+          if (missing.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Text(
+              '${widget.locale == 'hi' ? 'इस खुराक के लिए बाकी:' : 'Still needed for this dose:'} ${missing.join(' ')}',
+              style: const TextStyle(
+                  fontSize: 13.5, height: 1.4, color: AppTokens.amber),
+            ),
+          ],
         ]),
       ),
     );

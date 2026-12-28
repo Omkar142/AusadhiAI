@@ -232,7 +232,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 subtitle: const Text('Needed to show reminder alerts'),
                 trailing: const Icon(Icons.open_in_new),
                 onTap: () async {
-                  await Permission.notification.request();
+                  final status = await Permission.notification.request();
+                  if (!status.isGranted && context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+                        content: Text(
+                            'Notifications are off — enable them for Aushadhi AI in Android Settings or reminder alerts won\'t show.')));
+                  }
                 },
               ),
               ListTile(
@@ -240,7 +245,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 title: const Text('Check reminder health'),
                 subtitle: const Text('Re-checks permissions and pending reminders'),
                 trailing: const Icon(Icons.refresh),
-                onTap: c.reconcile,
+                onTap: () async {
+                  await c.reconcile();
+                  if (!context.mounted) return;
+                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                      content:
+                          Text(c.notice ?? 'Reminder health checked.')));
+                },
               ),
             ]),
           ),

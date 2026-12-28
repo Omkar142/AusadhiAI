@@ -161,25 +161,35 @@ class BrandMark extends StatelessWidget {
       );
 }
 
-/// Patient-friendly demo indicator: small, calm, always visible in mock builds.
+/// Status indicator: honest demo/connected state, always visible.
+/// Connected (gateway-backed) builds must never claim "Demo build".
 class MockBadge extends StatelessWidget {
-  const MockBadge({super.key});
+  const MockBadge({super.key, this.connected = false, this.locale = 'en'});
+  final bool connected;
+  final String locale;
   @override
   Widget build(BuildContext context) => Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
         decoration: BoxDecoration(
-          color: AppTokens.amber.withValues(alpha: 0.14),
+          color: connected
+              ? AppTokens.mint
+              : AppTokens.amber.withValues(alpha: 0.14),
           borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: AppTokens.amber.withValues(alpha: 0.45)),
+          border: Border.all(
+              color: connected
+                  ? AppTokens.emeraldDeep.withValues(alpha: 0.45)
+                  : AppTokens.amber.withValues(alpha: 0.45)),
         ),
-        child: const Row(mainAxisSize: MainAxisSize.min, children: [
-          Icon(Icons.science_outlined, size: 13, color: AppTokens.amber),
-          SizedBox(width: 5),
-          Text('Demo build',
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Icon(connected ? Icons.cloud_done_outlined : Icons.science_outlined,
+              size: 13,
+              color: connected ? AppTokens.emeraldDeep : AppTokens.amber),
+          const SizedBox(width: 5),
+          Text(connected ? 'Connected AI' : 'Demo build',
               style: TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w700,
-                  color: AppTokens.amber)),
+                  color: connected ? AppTokens.emeraldDeep : AppTokens.amber)),
         ]),
       );
 }

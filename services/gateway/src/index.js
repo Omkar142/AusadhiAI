@@ -92,7 +92,17 @@ const unavailable = (detail) =>
 function failureDetail(failure) {
   if (!failure) return 'provider_error';
   if (failure.code === 'provider_not_configured') return 'key_missing';
-  if (failure.code === 'malformed_output') return 'malformed_output';
+  if (failure.code === 'malformed_output') {
+    // Sanitized sub-stage only (parse stage / first shape-error field code);
+    // never upstream text or values. Lets the owner tell json_parse apart
+    // from shape failures from the 503 detail alone.
+    const stageOk = typeof failure.malformedStage === 'string'
+      && /^[A-Za-z0-9_]+$/.test(failure.malformedStage);
+    const subOk = typeof failure.shapeError === 'string'
+      && /^[A-Za-z0-9_]+$/.test(failure.shapeError);
+    if (!stageOk) return 'malformed_output';
+    return `malformed_output:${failure.malformedStage}${subOk ? `:${failure.shapeError}` : ''}`;
+  }
   if (failure.status === 504 || failure.code === 'ai_timeout') return 'provider_timeout';
   if (failure.network === true) {
     return typeof failure.errName === 'string' && /^[A-Za-z0-9_]+$/.test(failure.errName)
@@ -164,11 +174,15 @@ export async function readBodyLimited(request, maxBytes) {
   return { text: new TextDecoder().decode(out) };
 }
 
-function shapeFailure() {
+function shapeFailure(shapeError) {
   const e = new Error('malformed_output');
   e.code = 'malformed_output';
   e.status = 503;
   e.retryable = true;
+  // No argument: provider returned a non-object. With a shape-error code:
+  // proposal parsed as JSON but failed validateProposalShape (first code).
+  e.malformedStage = shapeError ? 'shape' : 'non_object';
+  if (shapeError) e.shapeError = shapeError;
   return e;
 }
 
@@ -352,7 +366,7 @@ export function createHandler({ store = null, provider = null, config }) {
               try { await store.finalizeLedger(activeKey, 'done'); } catch { /* metadata only */ }
               return json(raw, 200);
             }
-            failure = shapeFailure();
+            failure = shapeFailure(shapeErrors[0]);
           }
         }
 

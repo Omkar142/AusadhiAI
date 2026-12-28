@@ -9,6 +9,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
+import 'package:permission_handler/permission_handler.dart';
 import 'package:uuid/uuid.dart';
 
 import 'core/l10n.dart';
@@ -26,6 +27,21 @@ import 'platform/tts_engine.dart';
 typedef EvidenceWriter = Future<String> Function(String id, List<int> bytes);
 typedef EvidenceReader = Future<List<int>?> Function(String fileName);
 
+/// Real POST_NOTIFICATIONS gate: alarms fire silently without it, so the
+/// save flow must ask at the moment the first reminder is set. Any plugin
+/// failure fails closed (treated as denied, surfaced in the save notice).
+Future<bool> _defaultNotificationPermission() async {
+  try {
+    var status = await Permission.notification.status;
+    if (!status.isGranted) {
+      status = await Permission.notification.request();
+    }
+    return status.isGranted;
+  } catch (_) {
+    return false;
+  }
+}
+
 class AppController extends ChangeNotifier {
   AppController({
     required this.repo,
@@ -36,7 +52,9 @@ class AppController extends ChangeNotifier {
     required this.readEvidence,
     this.gateway,
     this.timeZoneId = '',
-  });
+    Future<bool> Function()? notificationPermissionRequester,
+  }) : _requestNotificationPermission =
+           notificationPermissionRequester ?? _defaultNotificationPermission;
 
   final VaultRepository repo;
   final Vault vault;
@@ -52,6 +70,7 @@ class AppController extends ChangeNotifier {
   /// Owner-authorized gateway client when this build is configured with a
   /// GATEWAY_URL; null means fully on-device builds.
   final GatewayClient? gateway;
+  final Future<bool> Function() _requestNotificationPermission;
   String timeZoneId;
 
   /// Connected-AI enrollment state (template UI text only).
@@ -140,6 +159,7 @@ class AppController extends ChangeNotifier {
           pendingDraft = null; // corrupted saved draft: drop safely
         }
       }
+      _restoreLastFailed(settings);
     } catch (e) {
       error = 'Could not open encrypted local storage. Your data was not changed.';
       debugPrint('init failed: $e');
@@ -211,6 +231,7 @@ class AppController extends ChangeNotifier {
   Future<void> switchProfile(String pid) async {
     activeProfileId = pid;
     pendingDraft = null;
+    _lastFailed = null; // memory only; persisted value restores below
     await repo.transact((d) async {
       final s = Map<String, dynamic>.from((d['settings'] as Map?) ?? {});
       s['active_profile_id'] = pid;
@@ -228,12 +249,18 @@ class AppController extends ChangeNotifier {
         if (decoded['profile_id']?.toString() == activeProfileId) {
           pendingDraft = ProposalDraft.fromJson(
               Map<String, dynamic>.from(decoded['draft'] as Map));
+          // Mirror init(): manual review edits bind corrections to the
+          // restored draft's evidence, not a stale previous-profile id.
+          pendingEvidenceId = pendingDraft!.provenance.isEmpty
+              ? null
+              : pendingDraft!.provenance.first.evidenceId;
           final known = evidence.map((e) => e['id'].toString()).toSet();
           final r = evaluateDraft(pendingDraft!, knownEvidenceIds: known);
           pendingBlockers = r.blockers;
           canConfirm = r.canConfirm;
         }
       }
+      _restoreLastFailed((data['settings'] as Map?) ?? {});
     } catch (_) {
       pendingDraft = null;
     }
@@ -597,6 +624,34 @@ class AppController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Recall answers come from local confirmed versions only (the gateway
+  /// is stateless and has no context), rendered through approved templates.
+  String _recallText() {
+    final byMedication = <String, ProposalDraft>{};
+    for (final v in versions.where((v) => v['status'] == 'confirmed')) {
+      final medId = v['medication_id']?.toString();
+      if (medId == null) continue;
+      byMedication[medId] = ProposalDraft.fromJson({
+        'fields': v['fields'],
+        'provenance': v['provenance'],
+        'identity_status': v['identity_status'],
+        'missing_fields': <String>[],
+        'conflicts': <String>[],
+      });
+    }
+    if (byMedication.isEmpty) {
+      return locale == 'hi'
+          ? 'अभी तक कोई दवा सहेजी नहीं गई है। डॉक्टर या फार्मासिस्ट ने जो कहा, वह फोटो, वॉयस नोट या संदेश भेजें, मैं उसे यहाँ सहेजूंगा।'
+          : "You have no saved medicines yet. Send a photo, voice note, or message telling me what your doctor or pharmacist said, and I'll save it here.";
+    }
+    final lines = byMedication.values
+        .map((d) => renderReadBack(d.fields, locale).join('\n'))
+        .join('\n\n');
+    final header =
+        locale == 'hi' ? 'आपकी सहेजी दवाइयां:' : 'Your saved medicines:';
+    return '$header\n$lines';
+  }
+
   Future<void> _analyze({
     required String text,
     required List<String> mediaIds,
@@ -627,10 +682,9 @@ class AppController extends ChangeNotifier {
         // not retryable as-is — retrying would just fail the same way.
         gatewayConnected = false;
         ai = const MockAiProvider();
-        _lastFailed = null;
+        _clearLastFailed();
       } else {
-        _lastFailed =
-            (text: text, mediaIds: mediaIds, evidenceId: evidenceId);
+        _setLastFailed(text, mediaIds, evidenceId);
       }
       await _appendAssistant(_gatewayErrorMessage(e), 'error');
       return;
@@ -643,7 +697,7 @@ class AppController extends ChangeNotifier {
             'error');
         return;
       }
-      _lastFailed = (text: text, mediaIds: mediaIds, evidenceId: evidenceId);
+      _setLastFailed(text, mediaIds, evidenceId);
       await _appendAssistant(
           'Something went wrong with that request, so nothing was saved. '
           'Your original message is kept above — tap Retry.',
@@ -652,19 +706,24 @@ class AppController extends ChangeNotifier {
     }
     final shapeErrors = validateProposal(proposal);
     if (shapeErrors.isNotEmpty) {
-      _lastFailed = (text: text, mediaIds: mediaIds, evidenceId: evidenceId);
+      _setLastFailed(text, mediaIds, evidenceId);
       await _appendAssistant(
           'Simulated AI reply was not understandable, so nothing was saved. '
           'Your original message is kept above — please try rephrasing, or tap Retry.',
           'error');
       return;
     }
+    _clearLastFailed();
     if (proposal.intent == 'urgent_escalation') {
       await _appendAssistant(urgentText(locale), 'urgent');
       return;
     }
     if (proposal.intent == 'intake_report') {
       await _appendAssistant(missedDoseText(locale), 'missed_dose');
+      return;
+    }
+    if (proposal.intent == 'recall') {
+      await _appendAssistant(_recallText(), 'text');
       return;
     }
     if (proposal.drafts.isEmpty) {
@@ -674,10 +733,19 @@ class AppController extends ChangeNotifier {
       return;
     }
     // Conversational merge: a short answer to a clarification question
-    // completes the existing draft instead of replacing it (§5).
+    // completes the existing draft instead of replacing it (§5). A fresh
+    // capture (a new full instruction) or a different medicine must never
+    // inherit the previous draft's fields — that produced mixed-medicine
+    // reviews (old label/dose slots shown for the new medicine).
     final previous = pendingDraft;
     var draft = proposal.drafts.first;
-    if (previous != null) {
+    final prevLabel =
+        (previous?.fields.medicineLabel ?? '').trim().toLowerCase();
+    final newLabel =
+        (draft.fields.medicineLabel ?? '').trim().toLowerCase();
+    final sameMedicine =
+        prevLabel.isEmpty || newLabel.isEmpty || prevLabel == newLabel;
+    if (previous != null && sameMedicine && proposal.intent != 'capture') {
       draft = _mergeDrafts(previous, draft, text, evidenceId);
     }
     pendingDraft = draft;
@@ -1040,9 +1108,15 @@ class AppController extends ChangeNotifier {
         }
       }
       final mapping = repo.collection(d, 'alarm_mapping');
+      // Codes must never be reused across versions: reusing the max code
+      // made a superseded alarm and its replacement share one
+      // PendingIntent (cancelling one could kill the other).
       var nextCode = mapping.fold<int>(
-          1001, (m, e) => (e['request_code'] as int? ?? 1000) > m ? (e['request_code'] as int) : m);
-      if (mapping.isEmpty) nextCode = 1001;
+              1000,
+              (m, e) => (e['request_code'] as int? ?? 1000) > m
+                  ? (e['request_code'] as int)
+                  : m) +
+          1;
       for (final ref in occRefs) {
         final key =
             '$activeProfileId|$medicationId|$versionId|$revision|${ref.slotRef}|${ref.localDate}T${ref.alertLocalTime}';
@@ -1106,10 +1180,20 @@ class AppController extends ChangeNotifier {
     pendingDraft = null;
     pendingBlockers = [];
     canConfirm = false;
+    _clearLastFailed();
     await persistPendingDraft();
+    // Ask BEFORE draining the outbox: an alert set for the current minute
+    // fires as soon as it is scheduled, and must be allowed to post.
+    final notifGranted = await _requestNotificationPermission();
     await processOutbox();
     await _refreshViews();
-    notice = 'Saved. Reminders set on this device.';
+    // Report honestly if notification permission (or exact-alarm access)
+    // is still off: scheduled-but-invisible is not "set".
+    notice = !notifGranted
+        ? 'Saved, but notifications are off — enable Notifications in Settings or reminder alerts won\'t show.'
+        : !exactAlarmAllowed
+            ? 'Saved. Exact alarms are off, so reminders may be delayed — enable Exact alarms in Settings.'
+            : 'Saved. Reminders set on this device.';
     notifyListeners();
     return true;
   }
@@ -1122,14 +1206,27 @@ class AppController extends ChangeNotifier {
         .where((o) => o['state'] == 'pending' && o['profile_id'] == activeProfileId)
         .toList();
     final nowMs = DateTime.now().millisecondsSinceEpoch;
-    for (final op in outbox.take(60)) {
+    // Drain EVERY pending op in one batch: capping at 60 starved new
+    // schedules behind ~90 supersede-cancels on correction saves, so
+    // today's alarm was never registered within its grace window.
+    // Crash safety is unchanged: states commit in one transact at the
+    // end, so a crash mid-drain replays idempotent schedule/cancel ops.
+    final results = <String, String>{};
+    final scheduledKeys = <String>{};
+    final skippedKeys = <String>{};
+    for (final op in outbox) {
       final action = op['action'].toString();
       final code = (op['request_code'] as num?)?.toInt() ?? 0;
       final epoch = (op['epoch_millis'] as num?)?.toInt() ?? 0;
       String newState = 'done';
+      var scheduled = false;
       if (action == 'cancel') {
         await alarms.cancel(code);
-      } else if (epoch > nowMs - 60000) {
+      } else if (epoch > nowMs - 15 * 60 * 1000) {
+        // Grace window matches the intake-logging window (loggable from
+        // 15 min before due): a just-passed alert still fires now on
+        // save; older ones are skipped honestly below, never silently
+        // marked accepted.
         final fresh = await repo.load();
         final occs = repo.collection(fresh, 'occurrences');
         final meds = repo.collection(fresh, 'medications');
@@ -1147,27 +1244,34 @@ class AppController extends ChangeNotifier {
           title: medName,
           body: 'Reminder from your saved instructions. Open Aushadhi AI to log.',
         ));
+        scheduled = ok;
         newState = ok ? 'done' : 'failed';
+        if (scheduled) scheduledKeys.add(op['occurrence_key'].toString());
       } else {
-        newState = 'done'; // past: no catch-up alarm, no dose advice
+        newState = 'done'; // long past: no catch-up alarm, no dose advice
+        if (action == 'schedule') {
+          skippedKeys.add(op['occurrence_key'].toString());
+        }
       }
-      await repo.transact((d) async {
-        for (final o in (d['alarm_outbox'] as List)) {
-          if (o is Map && o['op_id'] == op['op_id']) {
-            o['state'] = newState;
-            o['attempts'] = ((o['attempts'] as num?)?.toInt() ?? 0) + 1;
-            if (newState == 'failed') o['last_error'] = 'os_rejected';
-          }
-        }
-        if (action == 'schedule' && newState == 'done') {
-          for (final o in (d['occurrences'] as List)) {
-            if (o is Map && o['occurrence_key'] == op['occurrence_key']) {
-              o['alarm_status'] = 'accepted_by_os';
-            }
-          }
-        }
-      });
+      results[op['op_id'].toString()] = newState;
     }
+    if (results.isEmpty) return;
+    await repo.transact((d) async {
+      for (final o in (d['alarm_outbox'] as List)) {
+        if (o is Map && results.containsKey(o['op_id'])) {
+          o['state'] = results[o['op_id']];
+          o['attempts'] = ((o['attempts'] as num?)?.toInt() ?? 0) + 1;
+          if (results[o['op_id']] == 'failed') o['last_error'] = 'os_rejected';
+        }
+      }
+      for (final o in (d['occurrences'] as List)) {
+        if (o is Map && scheduledKeys.contains(o['occurrence_key'])) {
+          o['alarm_status'] = 'accepted_by_os';
+        } else if (o is Map && skippedKeys.contains(o['occurrence_key'])) {
+          o['alarm_status'] = 'skipped_past';
+        }
+      }
+    });
   }
 
   // ---- intake ---------------------------------------------------------------
@@ -1193,10 +1297,57 @@ class AppController extends ChangeNotifier {
     notifyListeners();
   }
 
+  void _setLastFailed(String text, List<String> mediaIds, String evidenceId) {
+    _lastFailed = (text: text, mediaIds: mediaIds, evidenceId: evidenceId);
+    unawaited(_persistLastFailed());
+  }
+
+  void _clearLastFailed() {
+    if (_lastFailed == null) return;
+    _lastFailed = null;
+    unawaited(_persistLastFailed());
+  }
+
+  Future<void> _persistLastFailed() async {
+    await repo.transact((d) async {
+      final s = Map<String, dynamic>.from((d['settings'] as Map?) ?? {});
+      final f = _lastFailed;
+      if (f == null || activeProfileId == null) {
+        s.remove('last_failed_json');
+      } else {
+        s['last_failed_json'] = jsonEncode({
+          'profile_id': activeProfileId,
+          'text': f.text,
+          'media_ids': f.mediaIds,
+          'evidence_id': f.evidenceId,
+        });
+      }
+      d['settings'] = s;
+    });
+  }
+
+  void _restoreLastFailed(Map settings) {
+    _lastFailed = null;
+    final saved = settings['last_failed_json'] as String?;
+    if (saved == null || saved.isEmpty || activeProfileId == null) return;
+    try {
+      final decoded = jsonDecode(saved) as Map<String, dynamic>;
+      if (decoded['profile_id']?.toString() != activeProfileId) return;
+      final text = decoded['text']?.toString() ?? '';
+      final evId = decoded['evidence_id']?.toString() ?? '';
+      if (text.isEmpty || evId.isEmpty) return;
+      final media =
+          ((decoded['media_ids'] as List?) ?? []).map((e) => e.toString()).toList();
+      _lastFailed = (text: text, mediaIds: media, evidenceId: evId);
+    } catch (_) {
+      _lastFailed = null;
+    }
+  }
+
   Future<void> retryLastFailed() async {
     final f = _lastFailed;
     if (f == null) return;
-    _lastFailed = null;
+    _clearLastFailed();
     await _analyze(text: f.text, mediaIds: f.mediaIds, evidenceId: f.evidenceId);
     await _refreshViews();
     notifyListeners();
@@ -1338,8 +1489,21 @@ class AppController extends ChangeNotifier {
   Future<void> reregisterFutureAlarms() async {
     final nowMs = DateTime.now().millisecondsSinceEpoch;
     var changed = false;
+    final currentVersionIds = versions
+        .where((v) => v['status'] == 'confirmed')
+        .map((v) => v['id'].toString())
+        .toSet();
     for (final occ in occurrences) {
       if (occ['intake'] != null) continue;
+      // Never resurrect superseded/cancelled occurrences (duplicate-alarm
+      // root cause: this re-registered every future row on every resume).
+      if (occ['alarm_status'] == 'cancelled' ||
+          occ['alarm_status'] == 'skipped_past') {
+        continue;
+      }
+      if (!currentVersionIds.contains(occ['version_id']?.toString())) {
+        continue;
+      }
       final epoch = (occ['epoch_millis'] as num?)?.toInt();
       final code = (occ['request_code'] as num?)?.toInt();
       if (epoch == null || code == null || epoch <= nowMs) continue;
@@ -1381,7 +1545,57 @@ class AppController extends ChangeNotifier {
     }
     await processOutbox();
     await _refreshViews();
+    await _sweepStaleAlarms();
+    notice = _reminderHealthSummary();
     notifyListeners();
+  }
+
+  /// Cancel OS alarms for occurrence codes that are no longer live
+  /// (superseded versions, cancelled/skipped rows), so registrations
+  /// leaked by split drains or reinstalls cannot ring twice.
+  Future<void> _sweepStaleAlarms() async {
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final currentVersionIds = versions
+        .where((v) => v['status'] == 'confirmed')
+        .map((v) => v['id'].toString())
+        .toSet();
+    final keep = <int>{};
+    final all = <int>{};
+    for (final occ in occurrences) {
+      final code = (occ['request_code'] as num?)?.toInt();
+      if (code == null) continue;
+      all.add(code);
+      if (occ['intake'] != null) continue;
+      if (occ['alarm_status'] == 'cancelled' ||
+          occ['alarm_status'] == 'skipped_past') {
+        continue;
+      }
+      if (!currentVersionIds.contains(occ['version_id']?.toString())) {
+        continue;
+      }
+      final epoch = (occ['epoch_millis'] as num?)?.toInt();
+      if (epoch != null && epoch > nowMs - 15 * 60 * 1000) keep.add(code);
+    }
+    for (final code in all.difference(keep)) {
+      await alarms.cancel(code);
+    }
+  }
+
+  String _reminderHealthSummary() {
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final upcoming = occurrences.where((o) {
+      final epoch = (o['epoch_millis'] as num?)?.toInt();
+      return o['intake'] == null &&
+          o['alarm_status'] != 'cancelled' &&
+          o['alarm_status'] != 'skipped_past' &&
+          epoch != null &&
+          epoch > nowMs;
+    }).length;
+    final base =
+        'Reminder check done — $upcoming upcoming reminder(s) on this device.';
+    return exactAlarmAllowed
+        ? base
+        : '$base Exact alarms are off, so reminders may be delayed.';
   }
 
   Future<List<int>?> loadEvidenceBytes(String evidenceId) async {

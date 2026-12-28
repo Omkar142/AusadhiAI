@@ -12,6 +12,7 @@ import '../core/l10n.dart';
 import '../domain/models.dart';
 import 'chat_screen.dart';
 import 'design.dart';
+import 'review_screen.dart';
 
 enum _Filter { all, active, needsReview, archived }
 
@@ -423,15 +424,17 @@ class MedicineDetailScreen extends StatelessWidget {
                     final ok = c.startCorrection(medId);
                     if (!context.mounted) return;
                     if (ok) {
+                      // Edit in place: land directly on Review, where the
+                      // correction draft is edited and confirmed.
                       Navigator.of(context).push(MaterialPageRoute(
-                          builder: (_) => ChatScreen(controller: c)));
+                          builder: (_) => ReviewScreen(controller: c)));
                       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
                           content: Text(
-                              'Correction draft opened — review it in Chat. The saved version stays active until you confirm the change.')));
+                              'Correction draft opened — review and confirm the change. The saved version stays active until you confirm.')));
                     }
                   },
                   icon: const Icon(Icons.edit_outlined),
-                  label: const Text('Correct'),
+                  label: Text(c.locale == 'hi' ? 'बदलें' : 'Edit'),
                 ),
               ),
               const SizedBox(width: 10),

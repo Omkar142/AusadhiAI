@@ -30,11 +30,21 @@ class AlarmReceiver : BroadcastReceiver() {
         }
 
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        val channelId = "medication_reminders"
+        // v2 channel: HIGH importance + default notification sound + vibration
+        // so a due dose is actually noticed (v1 DEFAULT channel persisted by
+        // the system cannot be upgraded in place).
+        val channelId = "medication_reminders_v2"
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            manager.createNotificationChannel(
-                NotificationChannel(channelId, "Medication reminders", NotificationManager.IMPORTANCE_DEFAULT)
-            )
+            val channel = NotificationChannel(channelId, "Medication reminders", NotificationManager.IMPORTANCE_HIGH).apply {
+                setSound(
+                    android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_NOTIFICATION),
+                    android.media.AudioAttributes.Builder()
+                        .setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION)
+                        .build()
+                )
+                enableVibration(true)
+            }
+            manager.createNotificationChannel(channel)
         }
 
         fun actionIntent(code: Int, actionStr: String, cls: Class<*>, action: String): PendingIntent {

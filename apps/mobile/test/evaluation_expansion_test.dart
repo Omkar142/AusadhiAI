@@ -1,11 +1,15 @@
 import 'dart:convert';
 
 import 'package:aushadhi_ai/app_controller.dart';
+import 'package:aushadhi_ai/core/l10n.dart';
 import 'package:aushadhi_ai/data/gateway_ai_provider.dart';
+import 'package:aushadhi_ai/domain/models.dart';
+import 'package:aushadhi_ai/features/chat_screen.dart';
 import 'package:aushadhi_ai/data/repository.dart';
 import 'package:aushadhi_ai/data/vault.dart';
 import 'package:aushadhi_ai/domain/mock_ai_provider.dart';
 import 'package:aushadhi_ai/platform/alarm_scheduler.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -513,6 +517,160 @@ void main() {
           reason: '${h.controller.pendingBlockers}');
       expect(await h.controller.confirmAndSave(), isTrue);
       expect(h.controller.medications, isNotEmpty);
+    });
+
+    test('a different medicine never inherits the previous draft fields', () async {
+      // Regression (emulator, Zorvax after Paracetamol): _analyze merged any
+      // new proposal into the previous pending draft, so the review page
+      // showed the old medicine's label/dose slots for the new medicine.
+      Map<String, dynamic> proposalFor(String cite, bool first) {
+        final p = _proposalJson(cite);
+        final draft = (p['drafts'] as List).first as Map<String, dynamic>;
+        final fields = draft['fields'] as Map<String, dynamic>;
+        if (first) {
+          fields['medicine_label'] = 'Paracetamol';
+          fields['dose_quantity'] = '9';
+          ((fields['administrations'] as List).first
+              as Map<String, dynamic>)['dose_quantity'] = '9';
+        } else {
+          p['intent'] = 'clarify';
+          fields['medicine_label'] = 'Zorvax';
+          fields['printed_strength'] = '250 mg';
+          fields['dose_quantity'] = null;
+          fields['dose_unit'] = null;
+          fields['route'] = null;
+          fields['administrations'] = <dynamic>[];
+          draft['provenance'] = ((draft['provenance'] as List).where((e) =>
+              ['medicine_label', 'printed_strength', 'recurrence_kind']
+                  .contains((e as Map)['field']))).toList();
+          draft['missing_fields'] = ['administrations.slot1.dose_quantity'];
+        }
+        return p;
+      }
+
+      final h = await _gatewayController(
+        handler: (req) async {
+          if (req.url.path == '/v1/analyze') {
+            final body = jsonDecode(req.body) as Map<String, dynamic>;
+            final cite = 'text:${body['request_id']}';
+            final first = (body['text'] as String).contains('Paracetamol');
+            return http.Response(jsonEncode(proposalFor(cite, first)), 200);
+          }
+          return _enrollOk(req);
+        },
+      );
+      expect(await h.controller.connectGateway('invite-1234567890'), isTrue);
+      await h.controller.sendText('Paracetamol 500 mg 9 tablets daily');
+      expect(h.controller.pendingDraft!.fields.medicineLabel, 'Paracetamol');
+
+      await h.controller.sendText('Zorvax 250 mg daily');
+      final draft = h.controller.pendingDraft!;
+      expect(draft.fields.medicineLabel, 'Zorvax');
+      expect(draft.fields.administrations, isEmpty,
+          reason: 'dose slots from a different medicine must not be inherited');
+      expect(draft.fields.doseQuantity, isNull,
+          reason: 'top-level dose from the previous medicine must not be inherited');
+    });
+
+    test('recall answers from saved medicines without creating a draft',
+        () async {
+      final h = await _gatewayController(
+        handler: (req) async {
+          if (req.url.path == '/v1/analyze') {
+            final body = jsonDecode(req.body) as Map<String, dynamic>;
+            final cite = 'text:${body['request_id']}';
+            if ((body['text'] as String).contains('saved')) {
+              final p = _proposalJson(cite);
+              p['intent'] = 'recall';
+              p['drafts'] = [];
+              return http.Response(jsonEncode(p), 200);
+            }
+            return http.Response(jsonEncode(_proposalJson(cite)), 200);
+          }
+          return _enrollOk(req);
+        },
+      );
+      expect(await h.controller.connectGateway('invite-1234567890'), isTrue);
+      await h.controller.sendText('Metformin 500 mg daily');
+      expect(await h.controller.confirmAndSave(), isTrue);
+      expect(h.controller.pendingDraft, isNull);
+
+      await h.controller.sendText('What medicines have I saved?');
+      final text = _lastAssistantText(h.controller);
+      expect(text, contains('Your saved medicines'));
+      expect(text, contains('Metformin'));
+      expect(h.controller.pendingDraft, isNull,
+          reason: 'recall must not create a new draft');
+    });
+  });
+
+  group('connection status messaging', () {
+    testWidgets('chat header shows Connected AI when gateway connected',
+        (tester) async {
+      final h = await _gatewayController(
+        handler: (req) async => _enrollOk(req),
+      );
+      expect(await h.controller.connectGateway('invite-1234567890'), isTrue);
+      await tester.pumpWidget(
+          MaterialApp(home: ChatScreen(controller: h.controller)));
+      await tester.pumpAndSettle();
+      expect(find.text('Connected AI'), findsOneWidget);
+      expect(find.text('Demo build'), findsNothing);
+    });
+  });
+
+  group('review helpers', () {
+    test('review guidance summarizes remaining questions and ready state', () {
+      expect(reviewSaveGuidance(const [], 'en'), contains('Ready'));
+      final one = reviewSaveGuidance(
+        const [
+          'missing:administrations.slot1.alert_local_time',
+          'schedule:invalid_time',
+        ],
+        'en',
+      );
+      expect(one, contains('1 thing left'));
+      expect(one, contains('What time should we remind you?'));
+      final two = reviewSaveGuidance(
+        const [
+          'missing:administrations.slot1.alert_local_time',
+          'missing:administrations.slot1.dose_quantity',
+        ],
+        'en',
+      );
+      expect(two, contains('2 things left'));
+      expect(two, contains('What time should we remind you?'));
+    });
+
+    test('blocker texts are deduplicated preserving order', () {
+      // Review page showed the same alert-time question twice: once for
+      // missing:...alert_local_time and once for schedule:invalid_time.
+      final texts = dedupeBlockerTexts(
+        const [
+          'missing:administrations.slot1.alert_local_time',
+          'schedule:invalid_time',
+          'missing:administrations.slot1.dose_quantity',
+          'schedule:invalid_time',
+        ],
+        'en',
+      );
+      expect(texts, [
+        'What time should we remind you?',
+        'How much should you take each time?',
+      ]);
+    });
+
+    test('read-back names an empty dose slot instead of a blank bullet', () {
+      final lines = renderReadBack(
+        const DraftFields(
+          medicineLabel: 'Zorvax',
+          administrations: [AdministrationSlot(slotRef: 'slot1')],
+        ),
+        'en',
+      );
+      expect(lines.any((l) => l.contains('dose details not yet reported')),
+          isTrue,
+          reason: '$lines');
     });
   });
 }

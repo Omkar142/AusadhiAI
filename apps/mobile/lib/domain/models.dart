@@ -188,6 +188,11 @@ class DraftFields {
   final RecurrenceKind recurrence;
   final List<AdministrationSlot> administrations;
 
+  static const _unset = Object();
+
+  /// endDate/ongoingExplicit use a sentinel so callers can explicitly
+  /// clear them to null (Review ongoing toggle, answer-hint "ongoing");
+  /// the `??` pattern used for the other fields cannot represent "clear".
   DraftFields copyWith({
     String? medicineLabel,
     String? printedStrength,
@@ -201,8 +206,8 @@ class DraftFields {
     String? meal,
     String? durationReported,
     String? startDate,
-    String? endDate,
-    bool? ongoingExplicit,
+    Object? endDate = _unset,
+    Object? ongoingExplicit = _unset,
     String? alertPreference,
     RecurrenceKind? recurrence,
     List<AdministrationSlot>? administrations,
@@ -220,8 +225,11 @@ class DraftFields {
         meal: meal ?? this.meal,
         durationReported: durationReported ?? this.durationReported,
         startDate: startDate ?? this.startDate,
-        endDate: endDate ?? this.endDate,
-        ongoingExplicit: ongoingExplicit ?? this.ongoingExplicit,
+        endDate:
+            identical(endDate, _unset) ? this.endDate : endDate as String?,
+        ongoingExplicit: identical(ongoingExplicit, _unset)
+            ? this.ongoingExplicit
+            : ongoingExplicit as bool?,
         alertPreference: alertPreference ?? this.alertPreference,
         recurrence: recurrence ?? this.recurrence,
         administrations: administrations ?? this.administrations,

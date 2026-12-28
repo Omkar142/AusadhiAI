@@ -200,7 +200,7 @@ class _ChatScreenState extends State<ChatScreen> {
                   style: TextStyle(fontSize: 13, color: AppTokens.inkSoft)),
             ]),
           ),
-          const MockBadge(),
+          MockBadge(connected: c.connectedAiActive, locale: c.locale),
         ]),
         actions: [
           IconButton(
@@ -440,7 +440,8 @@ class _Bubble extends StatelessWidget {
           if (context.mounted) {
             ScaffoldMessenger.of(context).showSnackBar(SnackBar(
                 content: Text(ok
-                    ? 'Saved privately — reminders are set on this device.'
+                    ? (controller.notice ??
+                        'Saved privately — reminders are set on this device.')
                     : 'Not saved yet — please complete the review.')));
           }
         },

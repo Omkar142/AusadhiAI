@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:aushadhi_ai/core/l10n.dart';
 import 'package:aushadhi_ai/domain/mock_ai_provider.dart';
 import 'package:aushadhi_ai/domain/models.dart';
 import 'package:aushadhi_ai/domain/proposal_validator.dart';
@@ -126,6 +127,331 @@ void main() {
       ));
       expect(p.intent, 'urgent_escalation');
       expect(p.drafts, isEmpty);
+    });
+  });
+
+  group('DraftFields copyWith clearing (review page ongoing/end-date)', () {
+    test('copyWith can clear endDate and ongoingExplicit to null', () {
+      const f = DraftFields(
+        medicineLabel: 'Testol',
+        startDate: '2026-12-22',
+        endDate: '2026-12-29',
+        ongoingExplicit: false,
+        recurrence: RecurrenceKind.daily,
+      );
+      final ongoing = f.copyWith(ongoingExplicit: true, endDate: null);
+      expect(ongoing.ongoingExplicit, isTrue);
+      expect(ongoing.endDate, isNull,
+          reason: 'toggling ongoing in Review must clear the end date');
+      final back = ongoing.copyWith(ongoingExplicit: null);
+      expect(back.ongoingExplicit, isNull,
+          reason: 'toggling ongoing off must clear the flag');
+      // Unspecified parameters keep current values.
+      expect(f.copyWith(medicineLabel: 'Other').endDate, '2026-12-29');
+    });
+
+    test('ongoing after clearing end date has no duration conflict', () {
+      const f = DraftFields(
+        medicineLabel: 'Testol',
+        startDate: '2026-12-22',
+        endDate: '2026-12-29',
+        ongoingExplicit: false,
+        recurrence: RecurrenceKind.daily,
+        administrations: [
+          AdministrationSlot(slotRef: 'slot1', alertLocalTime: '08:00'),
+        ],
+      );
+      final ongoing = f.copyWith(ongoingExplicit: true, endDate: null);
+      final errors =
+          validateSchedule(ScheduleSpec.fromDraft(ongoing), ongoing.administrations);
+      expect(errors, isNot(contains('duration_conflict')), reason: '$errors');
+      expect(errors, isNot(contains('duration_required')), reason: '$errors');
+    });
+  });
+
+  group('evaluateDraft duration blockers (review page end-date path)', () {
+    test('filled end date satisfies duration even if model listed both missing', () {
+      FieldProvenance prov(String field) => FieldProvenance(
+            field: field,
+            evidenceId: 'ev1',
+            sourceKind: 'patient_report',
+            excerpt: 'x',
+            certainty: 'clear',
+          );
+      final draft = ProposalDraft(
+        fields: const DraftFields(
+          medicineLabel: 'Testol',
+          printedStrength: '200 mg',
+          recurrence: RecurrenceKind.daily,
+          startDate: '2026-12-22',
+          endDate: '2026-12-29',
+          ongoingExplicit: false,
+          administrations: [
+            AdministrationSlot(
+              slotRef: 'slot1',
+              doseQuantity: '1',
+              doseUnit: 'tablet',
+              route: 'oral',
+              mealRelation: MealRelation.withFood,
+              alertLocalTime: '08:00',
+              evidenceIds: ['ev1'],
+            ),
+          ],
+        ),
+        provenance: [
+          prov('medicine_label'),
+          prov('recurrence_kind'),
+          prov('start_date'),
+          prov('end_date'),
+          prov('administrations.slot1.dose_quantity'),
+          prov('administrations.slot1.dose_unit'),
+          prov('administrations.slot1.route'),
+          prov('administrations.slot1.alert_local_time'),
+          prov('administrations.slot1.meal_relation'),
+        ],
+        identityStatus: 'patient_reported',
+        missingFields: const ['end_date', 'ongoing_explicit'],
+        conflicts: const [],
+      );
+      final r = evaluateDraft(draft, knownEvidenceIds: const {'ev1'});
+      expect(
+          r.blockers.where(
+              (b) => b.contains('end_date') || b.contains('ongoing_explicit')),
+          isEmpty,
+          reason: '${r.blockers}');
+      expect(r.canConfirm, isTrue, reason: '${r.blockers}');
+    });
+
+    test('filled label/recurrence satisfy their missing entries too', () {
+      FieldProvenance prov(String field) => FieldProvenance(
+            field: field,
+            evidenceId: 'ev1',
+            sourceKind: 'patient_report',
+            excerpt: 'x',
+            certainty: 'clear',
+          );
+      final draft = ProposalDraft(
+        fields: const DraftFields(
+          medicineLabel: 'Novax',
+          printedStrength: '100 mg',
+          recurrence: RecurrenceKind.daily,
+          startDate: '2026-12-22',
+          endDate: '2026-12-29',
+          ongoingExplicit: false,
+          administrations: [
+            AdministrationSlot(
+              slotRef: 'slot1',
+              doseQuantity: '1',
+              doseUnit: 'tablet',
+              route: 'oral',
+              mealRelation: MealRelation.withFood,
+              alertLocalTime: '08:00',
+              evidenceIds: ['ev1'],
+            ),
+          ],
+        ),
+        provenance: [
+          prov('medicine_label'),
+          prov('recurrence_kind'),
+          prov('start_date'),
+          prov('end_date'),
+          prov('administrations.slot1.dose_quantity'),
+          prov('administrations.slot1.dose_unit'),
+          prov('administrations.slot1.route'),
+          prov('administrations.slot1.alert_local_time'),
+          prov('administrations.slot1.meal_relation'),
+        ],
+        identityStatus: 'patient_reported',
+        missingFields: const ['medicine_label', 'recurrence_kind'],
+        conflicts: const [],
+      );
+      final r = evaluateDraft(draft, knownEvidenceIds: const {'ev1'});
+      expect(r.canConfirm, isTrue, reason: '${r.blockers}');
+    });
+
+    test('slot-scoped recurrence missing entry does not block when recurrence known', () {
+      FieldProvenance prov(String field) => FieldProvenance(
+            field: field,
+            evidenceId: 'ev1',
+            sourceKind: 'patient_report',
+            excerpt: 'x',
+            certainty: 'clear',
+          );
+      final draft = ProposalDraft(
+        fields: const DraftFields(
+          medicineLabel: 'Novax',
+          recurrence: RecurrenceKind.daily,
+          startDate: '2026-12-22',
+          endDate: '2026-12-29',
+          ongoingExplicit: false,
+          administrations: [
+            AdministrationSlot(
+              slotRef: 'slot1',
+              doseQuantity: '1',
+              doseUnit: 'tablet',
+              route: 'oral',
+              mealRelation: MealRelation.withFood,
+              alertLocalTime: '08:00',
+              evidenceIds: ['ev1'],
+            ),
+          ],
+        ),
+        provenance: [
+          prov('medicine_label'),
+          prov('recurrence_kind'),
+          prov('start_date'),
+          prov('end_date'),
+          prov('administrations.slot1.dose_quantity'),
+          prov('administrations.slot1.dose_unit'),
+          prov('administrations.slot1.route'),
+          prov('administrations.slot1.alert_local_time'),
+          prov('administrations.slot1.meal_relation'),
+        ],
+        identityStatus: 'patient_reported',
+        missingFields: const ['administrations.slot1.recurrence_kind'],
+        conflicts: const [],
+      );
+      final r = evaluateDraft(draft, knownEvidenceIds: const {'ev1'});
+      expect(r.canConfirm, isTrue, reason: '${r.blockers}');
+    });
+
+    test('missing entries for a removed slot do not block', () {
+      FieldProvenance prov(String field) => FieldProvenance(
+            field: field,
+            evidenceId: 'ev1',
+            sourceKind: 'patient_report',
+            excerpt: 'x',
+            certainty: 'clear',
+          );
+      final draft = ProposalDraft(
+        fields: const DraftFields(
+          medicineLabel: 'Novax',
+          recurrence: RecurrenceKind.daily,
+          startDate: '2026-12-22',
+          endDate: '2026-12-29',
+          ongoingExplicit: false,
+        ),
+        provenance: [
+          prov('medicine_label'),
+          prov('recurrence_kind'),
+          prov('start_date'),
+          prov('end_date'),
+        ],
+        identityStatus: 'patient_reported',
+        missingFields: const ['administrations.slot1.dose_quantity'],
+        conflicts: const [],
+      );
+      final r = evaluateDraft(draft, knownEvidenceIds: const {'ev1'});
+      expect(r.blockers.where((b) => b.contains('slot1')), isEmpty,
+          reason: '${r.blockers}');
+      expect(r.blockers, contains('missing:administrations'),
+          reason: '${r.blockers}');
+    });
+
+    test('implausible quantity and strength block confirmation', () {
+      FieldProvenance prov(String field) => FieldProvenance(
+            field: field,
+            evidenceId: 'ev1',
+            sourceKind: 'patient_report',
+            excerpt: 'x',
+            certainty: 'clear',
+          );
+      ProposalDraft draftWith(
+          {required String qty, required String unit, required String strength}) {
+        return ProposalDraft(
+          fields: DraftFields(
+            medicineLabel: 'Novax',
+            printedStrength: strength,
+            recurrence: RecurrenceKind.daily,
+            startDate: '2026-12-22',
+            endDate: '2026-12-29',
+            administrations: [
+              AdministrationSlot(
+                slotRef: 'slot1',
+                doseQuantity: qty,
+                doseUnit: unit,
+                route: 'oral',
+                mealRelation: MealRelation.withFood,
+                alertLocalTime: '08:00',
+                evidenceIds: const ['ev1'],
+              ),
+            ],
+          ),
+          provenance: [
+            prov('medicine_label'),
+            prov('recurrence_kind'),
+            prov('start_date'),
+            prov('end_date'),
+            prov('administrations.slot1.dose_quantity'),
+            prov('administrations.slot1.dose_unit'),
+            prov('administrations.slot1.route'),
+            prov('administrations.slot1.alert_local_time'),
+            prov('administrations.slot1.meal_relation'),
+            if (strength.isNotEmpty) prov('printed_strength'),
+          ],
+          identityStatus: 'patient_reported',
+          missingFields: const [],
+          conflicts: const [],
+        );
+      }
+
+      bool blockedFor(String qty, String unit, String strength, String code) {
+        final r = evaluateDraft(draftWith(qty: qty, unit: unit, strength: strength),
+            knownEvidenceIds: const {'ev1'});
+        return r.blockers.contains(code);
+      }
+
+      expect(blockedFor('abc', 'tablet', '500 mg',
+          'implausible:administrations.slot1.dose_quantity'), isTrue);
+      expect(blockedFor('0', 'tablet', '500 mg',
+          'implausible:administrations.slot1.dose_quantity'), isTrue);
+      expect(blockedFor('100', 'tablet', '1000 mg',
+          'implausible:administrations.slot1.dose_quantity'), isTrue);
+      expect(blockedFor('6000', 'ml', '500 mg',
+          'implausible:administrations.slot1.dose_quantity'), isTrue);
+      expect(blockedFor('1', 'tablet', 'abc', 'implausible:printed_strength'),
+          isTrue);
+      final sane = evaluateDraft(
+          draftWith(qty: '1/2', unit: 'tablet', strength: '500 mg'),
+          knownEvidenceIds: const {'ev1'});
+      expect(sane.canConfirm, isTrue, reason: '${sane.blockers}');
+    });
+
+    test('schedule invalid-date blockers ask about dates, not generic fallback', () {
+      expect(blockerText('schedule:invalid_start_date', 'en'),
+          'When did you start, or will you start, taking it?');
+      expect(blockerText('schedule:invalid_end_date', 'en'),
+          'When should it stop — or is it ongoing with no end date?');
+    });
+  });
+
+  group('dose card helpers', () {
+    test('slotMissingTexts lists each missing dose field in plain words', () {
+      expect(
+        slotMissingTexts(
+            const AdministrationSlot(slotRef: 'slot1'), 'en'),
+        [
+          'How much should you take each time?',
+          'Is that a tablet, a capsule, or ml?',
+          'How do you take it — by mouth, by injection, or on the skin?',
+          'Did they say anything about food — before, after, or with food?',
+          'What time should we remind you?',
+        ],
+      );
+      expect(
+        slotMissingTexts(
+          const AdministrationSlot(
+            slotRef: 'slot1',
+            doseQuantity: '1',
+            doseUnit: 'tablet',
+            route: 'oral',
+            mealRelation: MealRelation.withFood,
+            alertLocalTime: '08:00',
+          ),
+          'en',
+        ),
+        isEmpty,
+      );
     });
   });
 

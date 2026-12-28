@@ -56,6 +56,10 @@ List<String> renderReadBack(DraftFields f, String locale) {
       if (route.isNotEmpty) route,
       if (a.mealRelation != MealRelation.unknown) meal,
     ];
+    if (bits.isEmpty) {
+      bits.add(_l(locale, 'dose details not yet reported',
+          'खुराक की जानकारी नहीं दी गई'));
+    }
     lines.add('• ${bits.join(', ')}${a.alertLocalTime != null ? ' — ${formatTime12h(a.alertLocalTime)}' : ''}');
   }
   lines.add('${_l(locale, 'Repeat', 'दोहराव')}: ${recurrenceText(f, locale)}');
@@ -105,6 +109,7 @@ String questionForBlocker(String code, String locale) {
   final rest = code.contains(':') ? code.substring(code.indexOf(':') + 1) : '';
   final en = switch (kind) {
     'missing' => questionForField(rest),
+    'implausible' => 'Please check — ${questionForField(rest)}',
     'uncertain' => 'Just to be sure — ${questionForField(rest)}',
     'no_provenance' => questionForField(rest),
     'unknown_evidence' => questionForField('unknown_evidence'),
@@ -118,6 +123,10 @@ String questionForBlocker(String code, String locale) {
           'Did they give an end date, or is it ongoing? Please tell me which.',
         'weekdays_required' => 'Which days of the week?',
         'interval_required' => 'Every how many days?',
+        'invalid_start_date' =>
+          'When did you start, or will you start, taking it?',
+        'invalid_end_date' =>
+          'When should it stop — or is it ongoing with no end date?',
         'invalid_time' => 'What time should we remind you?',
         'duplicate_time' =>
           'Two doses would use the same reminder time. Choose a different time for one of them.',
@@ -138,7 +147,7 @@ String questionForBlocker(String code, String locale) {
   if (locale != 'hi') return en;
   // Hindi: keep the same questions fully translated for the common fields.
   final hi = switch (kind) {
-    'missing' || 'uncertain' || 'no_provenance' => switch (rest
+    'missing' || 'uncertain' || 'no_provenance' || 'implausible' => switch (rest
         .replaceAll(RegExp(r'^administrations\.[A-Za-z0-9_-]+\.'), '')) {
         'medicine_label' => 'दवा का नाम क्या है? (या स्ट्रिप की फोटो भेजें)',
         'dose_quantity' => 'हर बार कितना लेना है?',
@@ -167,6 +176,49 @@ String questionForBlocker(String code, String locale) {
 
 String blockerText(String code, String locale) =>
     questionForBlocker(code, locale);
+
+/// Review-page blocker questions with duplicates removed (different
+/// blocker codes can render the same plain-language question, e.g.
+/// missing:...alert_local_time and schedule:invalid_time), order preserved.
+List<String> dedupeBlockerTexts(List<String> codes, String locale) {
+  final seen = <String>{};
+  final out = <String>[];
+  for (final code in codes) {
+    final text = blockerText(code, locale);
+    if (seen.add(text)) out.add(text);
+  }
+  return out;
+}
+
+/// Plain-language questions for each missing field of one dose slot, in
+/// fill order — shown inside the dose card so patients see what this
+/// dose still needs without scrolling to the page-level blocker list.
+List<String> slotMissingTexts(AdministrationSlot slot, String locale) {
+  final fields = <String>[
+    if ((slot.doseQuantity ?? '').trim().isEmpty) 'dose_quantity',
+    if ((slot.doseUnit ?? '').trim().isEmpty) 'dose_unit',
+    if ((slot.route ?? '').trim().isEmpty) 'route',
+    if (slot.mealRelation == MealRelation.unknown) 'meal_relation',
+    if (slot.alertLocalTime == null) 'alert_local_time',
+  ];
+  return fields.map((f) => questionForBlocker('missing:$f', locale)).toList();
+}
+
+/// One-line "what to do next" for the Review confirm area, so the reason
+/// Confirm is disabled is visible without scrolling to the blocker list.
+String reviewSaveGuidance(List<String> codes, String locale) {
+  final texts = dedupeBlockerTexts(codes, locale);
+  if (texts.isEmpty) {
+    return _l(locale, 'Ready — tap Confirm to save privately on this device.',
+        'तैयार है — इस डिवाइस पर निजी रूप से सहेजने के लिए Confirm दबाएं।');
+  }
+  if (texts.length == 1) {
+    return _l(locale, '1 thing left: ${texts.first}',
+        '1 बात बाकी: ${texts.first}');
+  }
+  return _l(locale, '${texts.length} things left — first: ${texts.first}',
+      '${texts.length} बातें बाकी — पहली: ${texts.first}');
+}
 
 String clarificationFor(String field, String locale) {
   final q = questionForField(field);
@@ -267,6 +319,7 @@ String alarmLabel(String? status) => switch (status) {
       'accepted_by_os' => 'Reminder set on this device',
       'pending_os' => 'Reminder being set…',
       'cancelled' => 'Reminder cancelled',
+      'skipped_past' => 'Time already passed — no reminder was set',
       'failed' => 'Reminder needs attention — open Family → Settings',
       'dst_gap_needs_review' => 'Time needs your review (clock change)',
       _ => 'Reminder scheduled',

@@ -1,13 +1,23 @@
 import 'package:aushadhi_ai/app_controller.dart';
 import 'package:aushadhi_ai/data/repository.dart';
+import 'package:aushadhi_ai/domain/models.dart';
+import 'package:aushadhi_ai/features/review_screen.dart';
 import 'package:aushadhi_ai/data/vault.dart';
 import 'package:aushadhi_ai/domain/mock_ai_provider.dart';
 import 'package:aushadhi_ai/domain/scheduler.dart';
 import 'package:aushadhi_ai/main.dart';
 import 'package:aushadhi_ai/platform/alarm_scheduler.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-Future<AppController> _controller(FakeAlarmScheduler alarms) async {
+class _FailingProvider implements AiProvider {
+  @override
+  Future<Proposal> analyze(AnalyzeRequest request) async =>
+      throw const AiProviderException('ai_unavailable');
+}
+
+Future<AppController> _controller(FakeAlarmScheduler alarms,
+    {Future<bool> Function()? notifRequester}) async {
   final store = MemoryByteStore();
   final vault = Vault(generateKeyBytes(), store);
   final files = <String, List<int>>{};
@@ -16,6 +26,7 @@ Future<AppController> _controller(FakeAlarmScheduler alarms) async {
     vault: vault,
     ai: const MockAiProvider(),
     alarms: alarms,
+    notificationPermissionRequester: notifRequester,
     timeZoneId: 'Asia/Kolkata',
     writeEvidence: (id, bytes) async {
       files['$id.enc'] = await vault.encryptMedia(bytes);
@@ -65,6 +76,163 @@ void main() {
         isNull);
   });
 
+  test('confirmAndSave warns when notification permission denied', () async {
+    final c = await _controller(FakeAlarmScheduler(),
+        notifRequester: () async => false);
+    await c.completeOnboarding('Test User', 'en');
+    final start = DateTime.now().subtract(const Duration(days: 2));
+    await c.sendText(
+        'Metformin 500 mg, 1 tablet by mouth with food at 08:00, '
+        '1 tablet by mouth with food at 19:00, twice a day, daily, '
+        'from ${fmtDate(start)} for 5 days');
+    expect(c.canConfirm, isTrue, reason: '${c.pendingBlockers}');
+    expect(await c.confirmAndSave(), isTrue);
+    expect(c.notice, contains('notifications are off'),
+        reason: 'denied permission must be surfaced, not claimed as set');
+  });
+
+  test('confirmAndSave reports reminders set when permission granted',
+      () async {
+    final c = await _controller(FakeAlarmScheduler(),
+        notifRequester: () async => true);
+    await c.completeOnboarding('Test User', 'en');
+    final start = DateTime.now().subtract(const Duration(days: 2));
+    await c.sendText(
+        'Metformin 500 mg, 1 tablet by mouth with food at 08:00, '
+        '1 tablet by mouth with food at 19:00, twice a day, daily, '
+        'from ${fmtDate(start)} for 5 days');
+    expect(c.canConfirm, isTrue, reason: '${c.pendingBlockers}');
+    expect(await c.confirmAndSave(), isTrue);
+    expect(c.notice, 'Saved. Reminders set on this device.');
+  });
+
+  test('alert a few minutes in the past still schedules (grace window)',
+      () async {
+    String hhmm(DateTime t) =>
+        '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+    final alarms = FakeAlarmScheduler();
+    final c = await _controller(alarms, notifRequester: () async => true);
+    await c.completeOnboarding('Test User', 'en');
+    final alert = DateTime.now().subtract(const Duration(minutes: 2));
+    await c.sendText(
+        'Metformin 500 mg, 1 tablet by mouth with food at ${hhmm(alert)}, '
+        'daily, from ${fmtDate(DateTime.now())} for 5 days');
+    expect(c.canConfirm, isTrue, reason: '${c.pendingBlockers}');
+    expect(await c.confirmAndSave(), isTrue);
+    expect(
+        alarms.scheduled
+            .any((s) => s.occurrenceKey.contains(fmtDate(DateTime.now()))),
+        isTrue,
+        reason:
+            'today occurrence 2 min past must be scheduled within grace: '
+            '${alarms.scheduled.map((s) => s.epochMillis).toList()}');
+  });
+
+  test('alert long past is skipped honestly, not marked accepted', () async {
+    String hhmm(DateTime t) =>
+        '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+    final alarms = FakeAlarmScheduler();
+    final c = await _controller(alarms, notifRequester: () async => true);
+    await c.completeOnboarding('Test User', 'en');
+    final yesterday = DateTime.now().subtract(const Duration(days: 1));
+    await c.sendText(
+        'Metformin 500 mg, 1 tablet by mouth with food at ${hhmm(DateTime.now())}, '
+        'daily, from ${fmtDate(yesterday)} for 5 days');
+    expect(c.canConfirm, isTrue, reason: '${c.pendingBlockers}');
+    expect(await c.confirmAndSave(), isTrue);
+    final pastOcc = c.occurrences
+        .where((o) => o['local_date'] == fmtDate(yesterday))
+        .toList();
+    expect(pastOcc, isNotEmpty);
+    expect(pastOcc.every((o) => o['alarm_status'] == 'skipped_past'), isTrue,
+        reason: '${pastOcc.map((o) => o['alarm_status']).toList()}');
+  });
+
+  test('correction save schedules today despite >60 outbox ops', () async {
+    String hhmm(DateTime t) =>
+        '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+    final alarms = FakeAlarmScheduler();
+    final c = await _controller(alarms, notifRequester: () async => true);
+    await c.completeOnboarding('Test User', 'en');
+    final today = fmtDate(DateTime.now());
+    await c.sendText(
+        'Metformin 500 mg, 1 tablet by mouth with food at 08:00, '
+        'daily, from $today for 90 days');
+    expect(c.canConfirm, isTrue, reason: '${c.pendingBlockers}');
+    expect(await c.confirmAndSave(), isTrue);
+    final medId = c.medications.first['id'].toString();
+
+    alarms.scheduled.clear();
+    alarms.cancelled.clear();
+    expect(c.startCorrection(medId), isTrue);
+    final alert = DateTime.now().subtract(const Duration(minutes: 2));
+    final d = c.pendingDraft!;
+    final slot = d.fields.administrations.first;
+    c.updatePendingDraft(ProposalDraft(
+      fields: d.fields.copyWith(administrations: [
+        slot.copyWith(alertLocalTime: hhmm(alert)),
+      ]),
+      provenance: d.provenance,
+      identityStatus: d.identityStatus,
+      missingFields: d.missingFields,
+      conflicts: d.conflicts,
+    ));
+    expect(c.canConfirm, isTrue, reason: '${c.pendingBlockers}');
+    expect(await c.confirmAndSave(), isTrue);
+    final expectedEpoch = DateTime(
+            alert.year, alert.month, alert.day, alert.hour, alert.minute)
+        .millisecondsSinceEpoch;
+    expect(
+        alarms.scheduled.any((s) => s.epochMillis == expectedEpoch), isTrue,
+        reason:
+            'today occurrence must be scheduled in the same save despite '
+            '~90 cancel ops ahead of it: scheduled=${alarms.scheduled.length} '
+            'cancelled=${alarms.cancelled.length}');
+  });
+
+  test('failed request retry survives app restart', () async {
+    final store = MemoryByteStore();
+    final vault = Vault(generateKeyBytes(), store);
+    final files = <String, List<int>>{};
+    Future<String> writeEv(String id, List<int> bytes) async {
+      files['$id.enc'] = await vault.encryptMedia(bytes);
+      return '$id.enc';
+    }
+
+    Future<List<int>?> readEv(String name) async => files[name];
+    AppController make(AiProvider ai) => AppController(
+          repo: VaultRepository(vault),
+          vault: vault,
+          ai: ai,
+          alarms: FakeAlarmScheduler(),
+          timeZoneId: 'Asia/Kolkata',
+          writeEvidence: writeEv,
+          readEvidence: readEv,
+          notificationPermissionRequester: () async => true,
+        );
+
+    final c1 = make(_FailingProvider());
+    await c1.init();
+    await c1.completeOnboarding('Test User', 'en');
+    await c1.sendText('Metformin 500 mg daily');
+    expect(
+        c1.messages.any((m) =>
+            m['role'] == 'assistant' && m['kind'] == 'error'),
+        isTrue,
+        reason: '${c1.messages}');
+    final before = c1.messages.length;
+
+    // Simulate restart: a brand-new controller over the same vault.
+    final c2 = make(const MockAiProvider());
+    await c2.init();
+    await c2.retryLastFailed();
+    expect(c2.messages.length, greaterThan(before),
+        reason: 'retry after restart must re-run the failed request');
+    expect(c2.messages.last['role'], 'assistant');
+    expect(c2.messages.last['kind'], isNot('error'),
+        reason: '${c2.messages.last}');
+  });
+
   test('incomplete instruction stays a draft and cannot confirm', () async {
     final c = await _controller(FakeAlarmScheduler());
     await c.completeOnboarding('Test User', 'en');
@@ -72,6 +240,193 @@ void main() {
     expect(c.canConfirm, isFalse);
     expect(await c.confirmAndSave(), isFalse);
     expect(c.medications, isEmpty);
+  });
+
+  testWidgets('review repeat dropdown clears recurrence provenance blocker',
+      (tester) async {
+    final c = await _controller(FakeAlarmScheduler());
+    await c.completeOnboarding('Test User', 'en');
+    await c.sendText('Metformin 500 mg daily');
+    final ev = c.pendingEvidenceId!;
+    FieldProvenance prov(String field) => FieldProvenance(
+          field: field,
+          evidenceId: ev,
+          sourceKind: 'patient_report',
+          excerpt: 'x',
+          certainty: 'clear',
+        );
+    // Daily recurrence asserted by the provider but with no provenance
+    // entry and still listed missing (the Novax emulator state).
+    c.updatePendingDraft(ProposalDraft(
+      fields: const DraftFields(
+        medicineLabel: 'Novax',
+        printedStrength: '100 mg',
+        recurrence: RecurrenceKind.daily,
+        startDate: '2026-12-22',
+        endDate: '2026-12-29',
+        administrations: [
+          AdministrationSlot(
+            slotRef: 'slot1',
+            doseQuantity: '1',
+            doseUnit: 'tablet',
+            route: 'oral',
+            mealRelation: MealRelation.withFood,
+            alertLocalTime: '08:00',
+            evidenceIds: ['ev-placeholder'],
+          ),
+        ],
+      ),
+      provenance: [
+        prov('medicine_label'),
+        prov('start_date'),
+        prov('end_date'),
+        prov('administrations.slot1.dose_quantity'),
+        prov('administrations.slot1.dose_unit'),
+        prov('administrations.slot1.route'),
+        prov('administrations.slot1.alert_local_time'),
+        prov('administrations.slot1.meal_relation'),
+      ],
+      identityStatus: 'patient_reported',
+      missingFields: const ['recurrence_kind'],
+      conflicts: const [],
+    ));
+    // Slot evidence must reference the known evidence id.
+    final withEv = c.pendingDraft!;
+    c.updatePendingDraft(ProposalDraft(
+      fields: withEv.fields.copyWith(administrations: [
+        AdministrationSlot(
+          slotRef: 'slot1',
+          doseQuantity: '1',
+          doseUnit: 'tablet',
+          route: 'oral',
+          mealRelation: MealRelation.withFood,
+          alertLocalTime: '08:00',
+          evidenceIds: [ev],
+        ),
+      ]),
+      provenance: withEv.provenance,
+      identityStatus: withEv.identityStatus,
+      missingFields: withEv.missingFields,
+      conflicts: withEv.conflicts,
+    ));
+
+    await tester.pumpWidget(
+        MaterialApp(home: ReviewScreen(controller: c)));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('How often do you take it'), findsOneWidget,
+        reason: 'precondition: recurrence blocker shown');
+
+    await tester.scrollUntilVisible(find.text('Every day'), 200,
+        scrollable: find.byType(Scrollable).first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Every day'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('One time only').last);
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('How often do you take it'), findsNothing,
+        reason: 're-selecting repeat must bind provenance and clear blocker');
+  });
+
+  testWidgets('dose card shows completeness, missing fields, and can be removed',
+      (tester) async {
+    final c = await _controller(FakeAlarmScheduler());
+    await c.completeOnboarding('Test User', 'en');
+    await c.sendText('Metformin 500 mg daily');
+    final ev = c.pendingEvidenceId!;
+    FieldProvenance prov(String field) => FieldProvenance(
+          field: field,
+          evidenceId: ev,
+          sourceKind: 'patient_report',
+          excerpt: 'x',
+          certainty: 'clear',
+        );
+    c.updatePendingDraft(ProposalDraft(
+      fields: DraftFields(
+        medicineLabel: 'Novax',
+        recurrence: RecurrenceKind.daily,
+        startDate: '2026-12-22',
+        endDate: '2026-12-29',
+        administrations: [
+          AdministrationSlot(
+            slotRef: 'slot1',
+            doseQuantity: '1',
+            doseUnit: 'tablet',
+            route: 'oral',
+            mealRelation: MealRelation.withFood,
+            alertLocalTime: '08:00',
+            evidenceIds: [ev],
+          ),
+        ],
+      ),
+      provenance: [
+        prov('medicine_label'),
+        prov('recurrence_kind'),
+        prov('start_date'),
+        prov('end_date'),
+        prov('administrations.slot1.dose_quantity'),
+        prov('administrations.slot1.dose_unit'),
+        prov('administrations.slot1.route'),
+        prov('administrations.slot1.alert_local_time'),
+        prov('administrations.slot1.meal_relation'),
+      ],
+      identityStatus: 'patient_reported',
+      missingFields: const [],
+      conflicts: const [],
+    ));
+
+    await tester.pumpWidget(MaterialApp(home: ReviewScreen(controller: c)));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.text('Dose complete'), 200,
+        scrollable: find.byType(Scrollable).first);
+    expect(find.text('Dose complete'), findsOneWidget);
+
+    await tester.scrollUntilVisible(find.byIcon(Icons.delete_outline), 200,
+        scrollable: find.byType(Scrollable).first);
+    await tester.tap(find.byIcon(Icons.delete_outline));
+    await tester.pumpAndSettle();
+    expect(find.text('Dose 1'), findsNothing);
+    await tester.scrollUntilVisible(
+        find.textContaining('No dose added yet'), 200,
+        scrollable: find.byType(Scrollable).first);
+    expect(find.textContaining('No dose added yet'), findsOneWidget);
+
+    await tester.scrollUntilVisible(find.text('Add another dose time'), 200,
+        scrollable: find.byType(Scrollable).first);
+    await tester.tap(find.text('Add another dose time'));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.text('Dose incomplete'), 200,
+        scrollable: find.byType(Scrollable).first);
+    expect(find.text('Dose incomplete'), findsOneWidget);
+    expect(
+        find.textContaining('How much should you take each time?'),
+        findsWidgets);
+  });
+
+  testWidgets('Correct on medicine detail opens Review directly',
+      (tester) async {
+    final c = await _controller(FakeAlarmScheduler(),
+        notifRequester: () async => true);
+    await c.completeOnboarding('Test User', 'en');
+    final start = DateTime.now().subtract(const Duration(days: 2));
+    await c.sendText(
+        'Metformin 500 mg, 1 tablet by mouth with food at 08:00, '
+        '1 tablet by mouth with food at 19:00, twice a day, daily, '
+        'from ${fmtDate(start)} for 5 days');
+    expect(await c.confirmAndSave(), isTrue);
+
+    await tester.pumpWidget(AushadhiApp(controller: c));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Medicines'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.textContaining('Metformin'));
+    await tester.pumpAndSettle();
+    expect(find.text('Edit'), findsOneWidget);
+    await tester.tap(find.text('Edit'));
+    await tester.pumpAndSettle();
+    expect(find.text('Review before saving'), findsOneWidget,
+        reason: 'Correct must land on the editing (Review) page directly, '
+            'not bounce through Chat');
   });
 
   testWidgets('onboarding renders brand and mock badge', (tester) async {

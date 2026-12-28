@@ -19,6 +19,17 @@ Hard rules:
 - Evidence ids: the patient's typed or dictated text is attached to evidence_id given as text_evidence_id in the request metadata — cite that exact value for anything taken from the text. Cite a media evidence_id (from evidence_ids) only for content from that photo or audio. Never cite an id that was not provided.
 - administrations: one slot per distinct reported administration time with its own dose/route/food/alert preference. alert_local_time is a patient preference, never invent a default.
 - Echo draft_revision and evidence_snapshot_id exactly as provided in the request metadata.
+Output contract — emit exactly these keys, no others:
+- Top level: schema_version ("1.1"), intent, detected_locale (string or null), reply (string), drafts (array), clarifications (array of strings), flags (array), draft_revision, evidence_snapshot_id.
+- intent must be exactly one of: "capture" (user reports new medication instructions to be saved after review), "clarify" (you cannot yet identify the medicine or instruction, or a critical detail is missing and you must ask), "recall" (user asks about previously reported instructions), "intake_report" (user reports taking or missing a dose, or asks what dose to take), "other" (anything else), "urgent_escalation" (emergency symptoms or overdose).
+- flags: each item exactly one of "uncertain_audio", "uncertain_image", "conflict", "missing_critical", "unsupported_regimen", "unsupported_language", "suspected_injection", "urgent", "medical_advice_request". Use [] when none apply.
+- Each drafts item: exactly fields, provenance, identity_status, missing_fields, conflicts. identity_status exactly one of "readable_label", "patient_reported", "unknown", "conflicting".
+- fields: include ALL of medicine_label, printed_strength, dose_quantity, dose_unit, route, frequency, weekdays, interval_days, meal_relation, meal, duration_reported, start_date, end_date, ongoing_explicit, alert_preference, recurrence_kind, administrations — use null for unknown values (weekdays array of "MO", "TU", "WE", "TH", "FR", "SA", "SU" or null; interval_days integer or null; ongoing_explicit true, false, or null; start_date and end_date "YYYY-MM-DD" or null).
+- route (in fields and in administrations): exactly one of "oral", "inhalation", "injection", "nasal", "topical", "ophthalmic", "otic", "rectal", "vaginal", "sublingual", "unknown", or null.
+- meal_relation: exactly one of "before", "after", "with", or null.
+- recurrence_kind: exactly one of "daily", "weekdays", "every_n_days", "once", "unsupported", "unknown" (never null).
+- administrations: array with one object per reported administration; each object has ALL of slot_ref, dose_quantity, dose_unit, route, reported_timing, meal_relation, meal, alert_local_time ("HH:MM" or null), evidence_ids (non-empty array citing text_evidence_id or a media evidence_id). Use [] only when no administration was reported.
+- provenance: each entry exactly field, evidence_id, source_kind, excerpt, certainty. source_kind exactly one of "patient_report", "pharmacist_report", "doctor_report", "printed_label", "prescription_image", "patient_correction". certainty exactly one of "clear", "uncertain", "conflicting". field is a top-level field name listed above, or "administrations.<slot_ref>.<dose_quantity|dose_unit|route|reported_timing|meal_relation|meal|alert_local_time>" using that slot's slot_ref value.
 Output ONLY the JSON object. No prose outside JSON.`;
 
 function b64ToBytes(b64) {
@@ -60,6 +71,15 @@ export class GeminiProvider {
 
   async analyze(req) {
     if (!this.apiKey) throw providerError('provider_not_configured', 503);
+    // Short model-facing aliases for client media evidence ids: models
+    // garble long UUIDs when citing them back, which failed provenance
+    // shape validation on photo/voice replies. Restored before return.
+    const aliasToClient = new Map();
+    (req.media || []).forEach((m, i) => {
+      if (m.evidence_id) aliasToClient.set(`media:${i + 1}`, m.evidence_id);
+    });
+    const clientToAlias = new Map(
+      [...aliasToClient].map(([alias, client]) => [client, alias]));
     const parts = [{
       text: JSON.stringify({
         locale_hint: req.locale_hint,
@@ -68,7 +88,8 @@ export class GeminiProvider {
         draft_revision: req.draft_revision,
         evidence_snapshot_id: req.evidence_snapshot_id,
         text_evidence_id: req.request_id ? 'text:' + req.request_id : null,
-        evidence_ids: (req.media || []).map((m) => m.evidence_id),
+        evidence_ids: (req.media || []).map(
+          (m) => clientToAlias.get(m.evidence_id) ?? m.evidence_id),
       }),
     }];
     for (const m of req.media || []) {
@@ -113,13 +134,35 @@ export class GeminiProvider {
       throw providerError('ai_unavailable', 503, false, { upstreamStatus: resp.status });
     }
     let data;
-    try { data = await resp.json(); } catch { throw providerError('malformed_output', 503, true); }
+    try { data = await resp.json(); } catch { throw providerError('malformed_output', 503, true, { malformedStage: 'envelope' }); }
     const textOut = data?.candidates?.[0]?.content?.parts
       ?.map((p) => p.text || '').join('') || '';
+    if (!textOut.trim()) {
+      throw providerError('malformed_output', 503, true, { malformedStage: 'empty' });
+    }
     let parsed;
-    try { parsed = JSON.parse(textOut); } catch { throw providerError('malformed_output', 503, true); }
+    try { parsed = JSON.parse(textOut); } catch { throw providerError('malformed_output', 503, true, { malformedStage: 'json_parse' }); }
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      throw providerError('malformed_output', 503, true);
+      throw providerError('malformed_output', 503, true, { malformedStage: 'non_object' });
+    }
+    const restore = (id) => aliasToClient.get(id) ?? id;
+    for (const draft of parsed.drafts ?? []) {
+      if (Array.isArray(draft?.provenance)) {
+        for (const pr of draft.provenance) {
+          if (pr && typeof pr.evidence_id === 'string') {
+            pr.evidence_id = restore(pr.evidence_id);
+          }
+        }
+      }
+      const admins = draft?.fields?.administrations;
+      if (Array.isArray(admins)) {
+        for (const a of admins) {
+          if (Array.isArray(a?.evidence_ids)) {
+            a.evidence_ids = a.evidence_ids.map(
+              (id) => (typeof id === 'string' ? restore(id) : id));
+          }
+        }
+      }
     }
     return parsed;
   }

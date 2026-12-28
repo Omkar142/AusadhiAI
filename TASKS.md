@@ -10,8 +10,8 @@
 | T05 | Deterministic safety/version engine | DONE | safety_policy.dart, snapshot-bound confirm |
 | T06 | Android alarms/intake/reconciliation | DONE (emulator) | Kotlin receivers; dumpsys 9 alarms |
 | T07 | Local TTS and packs | PARTIAL | en Piper shipped+benchmarked on emulator; hi license-blocked; see TTS_EVALUATION.md |
-| T08 | Worker gateway auth/caps/mock | DEFERRED (gated cycle) | services/gateway/README contract |
-| T09 | Official single model adapter | BLOCKED on G2/G3 | interface seam ready |
+| T08 | Worker gateway auth/caps/mock | DONE (live deploy by owner Dec 2026; diag enroll+analyze OK) | services/gateway; photo path pending alias deploy |
+| T09 | Official single model adapter | DONE (text live via app + diag; photo pending alias deploy) | GeminiProvider + prompt contract; see DECISIONS D15/D17 |
 | T10 | Localization matrix + evaluations | PARTIAL | LANGUAGE_MATRIX.md (en/hi internal) |
 | T11 | Security/QA/screenshots/APK | DONE (emulator) | TEST_REPORT.md, screenshots 01–08 |
 | T12 | Owner real-device synthetic test | NOT_RUN | RELEASE_REPORT owner checklist |

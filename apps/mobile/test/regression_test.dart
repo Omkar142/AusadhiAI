@@ -275,6 +275,49 @@ void main() {
       expect(alarms.scheduled.length, greaterThan(before));
     });
 
+    test('onResume does not resurrect superseded alarms; reconcile sweeps them',
+        () async {
+      final alarms = FakeAlarmScheduler();
+      final c = await _controller(alarms);
+      await c.completeOnboarding('Test', 'en');
+      final tomorrow = DateTime.now().add(const Duration(days: 1));
+      await c.sendText(_instruction(tomorrow, 2));
+      expect(await c.confirmAndSave(), isTrue);
+      final rev1Codes =
+          alarms.scheduled.map((s) => s.requestCode).toSet();
+      expect(rev1Codes, isNotEmpty);
+      final medId = c.medications.first['id'].toString();
+      expect(c.startCorrection(medId), isTrue);
+      expect(await c.confirmAndSave(), isTrue);
+
+      alarms.scheduled.clear();
+      alarms.cancelled.clear();
+      await c.onResume();
+      expect(
+          alarms.scheduled.where((s) => rev1Codes.contains(s.requestCode)),
+          isEmpty,
+          reason: 'superseded alarms must not be re-registered on resume');
+
+      // Simulate OS-side stale registrations surviving (the emulator bug):
+      // reconcile must sweep-cancel codes that are no longer live.
+      for (final code in rev1Codes) {
+        await alarms.schedule(AlarmSpec(
+          requestCode: code,
+          occurrenceKey: 'stale-$code',
+          epochMillis:
+              DateTime.now().add(const Duration(days: 1)).millisecondsSinceEpoch,
+          title: 'Stale',
+          body: 'stale',
+        ));
+      }
+      alarms.cancelled.clear();
+      await c.reconcile();
+      expect(alarms.cancelled.toSet().intersection(rev1Codes), isNotEmpty,
+          reason: 'reconcile sweep must cancel stale superseded alarms');
+      expect(c.notice, contains('Reminder check done'),
+          reason: 'health check must tell the user the outcome');
+    });
+
     test('capability summary distinguishes text vs voice', () {
       expect(capabilitySummary('en'), contains('voice'));
       expect(capabilitySummary('hi'), contains('Voice coming soon'));

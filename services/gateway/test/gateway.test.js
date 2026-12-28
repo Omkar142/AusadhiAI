@@ -634,7 +634,7 @@ test('malformed provider output is retried once, charged units, then 503', async
   const body = analyzeBody();
   const res = await postJson(handler, '/v1/analyze', body, token);
   assert.equal(res.status, 503);
-  assert.deepEqual(await res.json(), { error: 'ai_unavailable', detail: 'malformed_output' });
+  assert.deepEqual(await res.json(), { error: 'ai_unavailable', detail: 'malformed_output:shape:intent' });
   assert.equal(provider.calls, 2);
 
   const day = new Date().toISOString().slice(0, 10);
@@ -680,7 +680,7 @@ test('retry is skipped when the unit budget cannot cover a second attempt', asyn
   const token = await enroll(handler);
   const res = await postJson(handler, '/v1/analyze', analyzeBody(), token);
   assert.equal(res.status, 503);
-  assert.deepEqual(await res.json(), { error: 'ai_unavailable', detail: 'malformed_output' });
+  assert.deepEqual(await res.json(), { error: 'ai_unavailable', detail: 'malformed_output:shape:intent' });
   assert.equal(provider.calls, 1);
   const day = new Date().toISOString().slice(0, 10);
   assert.equal(store.counters.get(`dev:${sha(token)}:${day}:units`), 1);
@@ -772,6 +772,45 @@ test('503 detail distinguishes key-missing, invalid-model, upstream HTTP, and ne
     assert.equal(res.status, 503);
     assert.deepEqual(await res.json(), { error: 'ai_unavailable', detail: 'provider_network:TypeError' });
     assert.equal(provider.calls, 1);
+  }
+});
+
+test('malformed detail carries sanitized sub-stage for owner diagnosis', async () => {
+  // Real GeminiProvider with unparseable model text: gateway detail must
+  // distinguish json_parse from shape failures (content never forwarded).
+  {
+    let fetchCalls = 0;
+    const provider = new GeminiProvider({
+      apiKey: 'k',
+      fetchImpl: async () => {
+        fetchCalls++;
+        return new Response('{"candidates":[{"content":{"parts":[{"text":"not json"}]}}]}', { status: 200 });
+      },
+    });
+    const { handler } = makeGateway({ provider });
+    const token = await enroll(handler);
+    const res = await postJson(handler, '/v1/analyze', analyzeBody(), token);
+    assert.equal(res.status, 503);
+    assert.deepEqual(await res.json(), { error: 'ai_unavailable', detail: 'malformed_output:json_parse' });
+    assert.equal(fetchCalls, 2);
+  }
+  // Empty candidate text is its own stage at the provider boundary.
+  {
+    const p = new GeminiProvider({
+      apiKey: 'k',
+      fetchImpl: async () => new Response('{"candidates":[]}', { status: 200 }),
+    });
+    await assert.rejects(() => p.analyze({ text: 'hi', media: [], context: [] }),
+      (e) => e.code === 'malformed_output' && e.malformedStage === 'empty');
+  }
+  // Non-JSON envelope is distinct from unparseable model text.
+  {
+    const p = new GeminiProvider({
+      apiKey: 'k',
+      fetchImpl: async () => new Response('not-json-envelope', { status: 200 }),
+    });
+    await assert.rejects(() => p.analyze({ text: 'hi', media: [], context: [] }),
+      (e) => e.code === 'malformed_output' && e.malformedStage === 'envelope');
   }
 });
 
@@ -987,9 +1026,87 @@ test('GeminiProvider tells the model the text evidence id and media evidence ids
   assert.match(prompt, /text_evidence_id/);
   const payload = JSON.parse(sent.contents[0].parts[0].text);
   assert.equal(payload.text_evidence_id, 'text:req-123');
-  assert.deepEqual(payload.evidence_ids, ['m1']);
+  assert.deepEqual(payload.evidence_ids, ['media:1']);
   assert.equal(sent.contents[0].parts[1].inlineData.mimeType, 'image/png');
   assert.equal(sent.contents[0].parts[1].inlineData.data, 'AA==');
+});
+
+test('GeminiProvider system prompt enumerates the exact output contract enums and keys', async () => {
+  // Live root cause (diag detail malformed_output:shape:intent): the prompt
+  // said "strict JSON schema" but never listed the allowed intent values
+  // or the other enum/key sets the shape gate enforces.
+  let sent;
+  const captureFetch = async (_url, init) => {
+    sent = JSON.parse(init.body);
+    return new Response(JSON.stringify({
+      candidates: [{ content: { parts: [{ text: JSON.stringify({ schema_version: '1.1', intent: 'capture' }) }] } }],
+    }), { status: 200 });
+  };
+  const p = new GeminiProvider({ apiKey: 'k', fetchImpl: captureFetch });
+  await p.analyze({ text: 'hi', media: [], context: [] });
+  const prompt = sent.systemInstruction.parts[0].text;
+  for (const intent of ['"capture"', '"clarify"', '"recall"', '"intake_report"', '"other"', '"urgent_escalation"']) {
+    assert.ok(prompt.includes(intent), `system prompt must list intent ${intent}`);
+  }
+  for (const required of [
+    'identity_status', 'missing_fields', 'conflicts', 'provenance',
+    'recurrence_kind', 'administrations', 'slot_ref', 'evidence_ids',
+    'source_kind', 'certainty',
+  ]) {
+    assert.ok(prompt.includes(required), `system prompt must name required key ${required}`);
+  }
+});
+
+test('GeminiProvider aliases media evidence ids for the model and restores them', async () => {
+  // Live root cause (photo send -> malformed_output): the model must cite
+  // client media evidence ids (long UUIDs) verbatim and garbles them, so
+  // the shape gate rejects provenance. Short aliases ("media:1") are
+  // copyable; the provider restores client ids before returning.
+  let sent;
+  const proposal = {
+    schema_version: '1.1',
+    intent: 'capture',
+    reply: 'ok',
+    drafts: [{
+      fields: {
+        medicine_label: 'Zorvax',
+        administrations: [{ slot_ref: 'slot1', evidence_ids: ['media:1'] }],
+      },
+      provenance: [{
+        field: 'medicine_label',
+        evidence_id: 'media:1',
+        source_kind: 'printed_label',
+        excerpt: 'Zorvax',
+        certainty: 'clear',
+      }],
+      identity_status: 'readable_label',
+      missing_fields: [],
+      conflicts: [],
+    }],
+    clarifications: [],
+    flags: [],
+  };
+  const captureFetch = async (_url, init) => {
+    sent = JSON.parse(init.body);
+    return new Response(JSON.stringify({
+      candidates: [{ content: { parts: [{ text: JSON.stringify(proposal) }] } }],
+    }), { status: 200 });
+  };
+  const p = new GeminiProvider({ apiKey: 'k', fetchImpl: captureFetch });
+  const out = await p.analyze({
+    request_id: 'req-9',
+    text: '',
+    media: [{ evidence_id: 'client-uuid-1', mime: 'image/png', base64: 'AA==' }],
+    context: [],
+    draft_revision: 0,
+    evidence_snapshot_id: 'snap',
+    locale_hint: 'en',
+  });
+  const payload = JSON.parse(sent.contents[0].parts[0].text);
+  assert.deepEqual(payload.evidence_ids, ['media:1']);
+  assert.equal(out.drafts[0].provenance[0].evidence_id, 'client-uuid-1');
+  assert.deepEqual(
+      out.drafts[0].fields.administrations[0].evidence_ids, ['client-uuid-1']);
 });
 
 test('GeminiProvider omits text_evidence_id when the request has no request_id', async () => {

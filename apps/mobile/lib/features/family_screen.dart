@@ -42,7 +42,10 @@ class FamilyScreen extends StatelessWidget {
       appBar: AppBar(
         title: const Text('Family'),
         actions: [
-          const Padding(padding: EdgeInsets.only(right: 4), child: MockBadge()),
+          Padding(
+              padding: const EdgeInsets.only(right: 4),
+              child: MockBadge(
+                  connected: c.connectedAiActive, locale: c.locale)),
           IconButton(
             tooltip: 'Settings',
             onPressed: () => Navigator.of(context).push(
