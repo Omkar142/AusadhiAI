@@ -161,15 +161,28 @@ function wavDuration(b64) {
   // Walk chunks with random access into the base64-decoded prefix window only.
   const bin = atob(b64prefix(b64, 128 * 1024));
   const at = (i) => bin.charCodeAt(i);
+  const u16 = (j) => at(j) | (at(j + 1) << 8);
+  const u32 = (j) => (at(j) | (at(j + 1) << 8) | (at(j + 2) << 16) | (at(j + 3) << 24)) >>> 0;
   let i = 12, byteRate = 0, dataLen = 0;
+  let sampleRate = 0, channels = 0, bitsPerSample = 0;
   while (i + 8 <= bin.length) {
     const id = bin.slice(i, i + 4);
     const len = at(i + 4) | (at(i + 5) << 8) | (at(i + 6) << 16) | (at(i + 7) << 24);
-    if (id === 'fmt ') byteRate = (at(i + 16) | (at(i + 17) << 8) | (at(i + 18) << 16) | (at(i + 19) << 24)) >>> 0;
+    if (id === 'fmt ' && i + 24 <= bin.length) {
+      sampleRate = u32(i + 12);
+      channels = u16(i + 10);
+      byteRate = u32(i + 16);
+      bitsPerSample = u16(i + 22);
+    }
     if (id === 'data') { dataLen = len; break; }
     i += 8 + len + (len % 2);
   }
-  if (byteRate > 0 && dataLen > 0) return { ok: true, seconds: dataLen / byteRate };
+  // Some encoders leave byteRate=0. Fall back to the canonical PCM
+  // rate so duration stays measurable without a client declaration.
+  if (!(byteRate > 0) && sampleRate > 0 && channels > 0 && bitsPerSample > 0) {
+    byteRate = (sampleRate * channels * bitsPerSample) / 8;
+  }
+  if (byteRate > 0) return { ok: true, seconds: dataLen / byteRate };
   return { ok: true, seconds: null };
 }
 

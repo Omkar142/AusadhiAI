@@ -596,6 +596,46 @@ test('media validation: supported types, magic-byte sniff, size and count caps',
   assert.equal(provider.calls, 1);
 });
 
+test('WAV with zero byteRate but valid fmt still measures duration (live voice root cause)', async () => {
+  // Live voice Send returned 422 invalid: wavDuration returned
+  // seconds=null when byteRate was 0/unreadable, and the validator then
+  // demanded a client-declared duration the app never sends. Duration
+  // must fall back to sampleRate * channels * bitsPerSample. This WAV
+  // is intentionally malformed (byteRate=0) like the live bytes were.
+  const { validateAnalyzeBody: vab } = await import('../src/validate.js');
+
+  const buf = Buffer.alloc(44);
+  buf.write('RIFF', 0, 'ascii');
+  buf.writeUInt32LE(36, 4);
+  buf.write('WAVE', 8, 'ascii');
+  buf.write('fmt ', 12, 'ascii');
+  buf.writeUInt32LE(16, 16);
+  buf.writeUInt16LE(1, 20); // PCM
+  buf.writeUInt16LE(1, 22); // mono
+  buf.writeUInt32LE(16000, 24); // sampleRate
+  buf.writeUInt32LE(0, 28); // byteRate intentionally 0 (bad header)
+  buf.writeUInt16LE(2, 32); // blockAlign
+  buf.writeUInt16LE(16, 34); // bitsPerSample
+  buf.write('data', 36, 'ascii');
+  buf.writeUInt32LE(0, 40); // empty data -> 0s, still measurable
+
+  const body = {
+    schema_version: '1.1',
+    request_id: 'request-wav-1',
+    draft_revision: 0,
+    evidence_snapshot_id: 'snap-wav',
+    locale_hint: 'en',
+    mode: 'synthetic',
+    text: '',
+    media: [{ evidence_id: 'a1', mime: 'audio/wav', base64: buf.toString('base64') }],
+    context: [],
+    consent_version: 'v1',
+  };
+  const v = vab(body, { allowedConsent: new Set(['v1']), serverMode: 'synthetic' });
+  assert.notEqual(v.error, 'invalid', `WAV must validate without client duration: ${JSON.stringify(v)}`);
+  assert.equal(typeof v.media[0].duration_seconds, 'number');
+});
+
 test('audio duration caps and unmeasurable containers', async () => {
   const { handler, provider } = makeGateway();
   const token = await enroll(handler);

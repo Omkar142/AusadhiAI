@@ -414,6 +414,7 @@ class AppController extends ChangeNotifier {
       return GatewayEvidence(
         kind: ev['kind']?.toString(),
         bytes: await vault.decryptMedia(stored),
+        durationSeconds: (ev['duration_seconds'] as num?)?.toDouble(),
       );
     } catch (_) {
       return null;
@@ -568,8 +569,11 @@ class AppController extends ChangeNotifier {
   /// bubble) WITHOUT any API call. Zero token cost until the user
   /// explicitly sends it for analysis — elderly users must be able to
   /// start/stop a consultation recording freely, with no cost risk and
-  /// nothing leaving the phone by accident.
-  Future<String?> saveRecordingLocally(List<int> bytes) async {
+  /// nothing leaving the phone by accident. [durationSecs] is the
+  /// client-declared duration the gateway requires when it cannot
+  /// measure the container itself.
+  Future<String?> saveRecordingLocally(List<int> bytes,
+      {double? durationSecs}) async {
     if (activeProfileId == null || bytes.isEmpty) return null;
     final id = _uuid.v4();
     final file = await writeEvidence(id, bytes);
@@ -583,6 +587,7 @@ class AppController extends ChangeNotifier {
         'sha256': sha256Hex(bytes),
         'excerpt': '',
         'status': 'local_only',
+        'duration_seconds': durationSecs,
         'created_at': DateTime.now().toUtc().toIso8601String(),
       });
       (d['messages'] as List).add({

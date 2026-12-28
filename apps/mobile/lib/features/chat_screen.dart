@@ -159,7 +159,8 @@ class _ChatScreenState extends State<ChatScreen> {
     // sent (no API tokens) until the user taps Send on the preview.
     setState(() => _busy = true);
     final bytes = await f.readAsBytes();
-    final id = await c.saveRecordingLocally(bytes);
+    final id = await c.saveRecordingLocally(bytes,
+        durationSecs: _recSecs.toDouble());
     if (!mounted) return;
     setState(() => _busy = false);
     if (id != null) {
