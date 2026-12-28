@@ -455,6 +455,45 @@ void main() {
     });
   });
 
+  group('code-mixed reply styles (Hinglish/Onglish)', () {
+    test('detectReplyLocale mirrors Roman code-mixed input, keeps pure scripts', () {
+      expect(replyLocaleFor('Mujhe subah ek goli khaana hai', 'en'), 'hinglish');
+      expect(replyLocaleFor('Mu ebe gote goli khaibi auche', 'en'), 'onglish');
+      expect(replyLocaleFor('मुझे सुबह गोली लेनी है', 'hi'), 'hi');
+      expect(replyLocaleFor('Take one tablet daily', 'en'), 'en');
+      // Screenshot regression: Odia words containing Hindi substrings
+      // (khaiba, aucha) must not flip Onglish -> Hinglish.
+      expect(
+          replyLocaleFor(
+              'Mu ebe Zorvax 250 mg neba aucha sabu bele khaiba pare dina ku thare 5 dina paini',
+              'en'),
+          'onglish');
+      // Odia-first wording wins over accidental Hindi fragments.
+      expect(replyLocaleFor('Mu ebe gote goli khaibi aucha', 'en'), 'onglish');
+      // Short follow-ups (emulator screenshot): one strong Odia token
+      // must win alone — never fall through to Hinglish/English.
+      expect(replyLocaleFor('paracetamol khaibi', 'en'), 'onglish');
+      expect(replyLocaleFor('Zorvax neba aucha', 'en'), 'onglish');
+      expect(replyLocaleFor('ebe', 'hinglish'), 'onglish');
+      expect(replyLocaleFor('Mujhe Zorvax lena hai', 'en'), 'hinglish');
+    });
+
+    test('questionForBlocker speaks Hinglish and Onglish', () {
+      expect(questionForBlocker('missing:administrations.slot1.dose_quantity', 'hinglish'),
+          'Har baar kitna lena hai?');
+      expect(questionForBlocker('missing:administrations.slot1.dose_quantity', 'onglish'),
+          'Pratyeka baara kete neba?');
+      expect(questionForBlocker('missing:medicine_label', 'hinglish'),
+          contains('photo bhej'));
+    });
+
+    test('renderReadBack uses Roman repeat labels for code-mixed styles', () {
+      const f = DraftFields(medicineLabel: 'Zorvax', recurrence: RecurrenceKind.daily);
+      expect(renderReadBack(f, 'hinglish').join(' '), contains('Dohrana'));
+      expect(renderReadBack(f, 'onglish').join(' '), contains('Punarabritti'));
+    });
+  });
+
   group('encrypted vault', () {
     test('round-trip hides plaintext and detects tampering', () async {
       final store = MemoryByteStore();

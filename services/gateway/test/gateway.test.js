@@ -1057,6 +1057,26 @@ test('GeminiProvider system prompt enumerates the exact output contract enums an
   }
 });
 
+test('GeminiProvider system prompt covers code-mixed / romanized input (Hinglish, Onglish)', async () => {
+  // Most users are not proficient in English and type like WhatsApp:
+  // Hinglish (Roman Hindi + English), Onglish (Roman Odia + English),
+  // Tanglish, or pure native script. The model must understand all of it
+  // and quote excerpts/medicine names verbatim, never translate them.
+  let sent;
+  const captureFetch = async (_url, init) => {
+    sent = JSON.parse(init.body);
+    return new Response(JSON.stringify({
+      candidates: [{ content: { parts: [{ text: JSON.stringify({ schema_version: '1.1', intent: 'capture' }) }] } }],
+    }), { status: 200 });
+  };
+  const p = new GeminiProvider({ apiKey: 'k', fetchImpl: captureFetch });
+  await p.analyze({ text: 'hi', media: [], context: [] });
+  const prompt = sent.systemInstruction.parts[0].text;
+  for (const required of ['Hinglish', 'Onglish', 'code-mixed', 'EXACTLY as written', 'detected_locale']) {
+    assert.ok(prompt.includes(required), `system prompt must cover ${required}`);
+  }
+});
+
 test('GeminiProvider aliases media evidence ids for the model and restores them', async () => {
   // Live root cause (photo send -> malformed_output): the model must cite
   // client media evidence ids (long UUIDs) verbatim and garbles them, so

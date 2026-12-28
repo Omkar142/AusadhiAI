@@ -564,6 +564,72 @@ class AppController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Store a finished recording LOCALLY only (encrypted evidence + chat
+  /// bubble) WITHOUT any API call. Zero token cost until the user
+  /// explicitly sends it for analysis — elderly users must be able to
+  /// start/stop a consultation recording freely, with no cost risk and
+  /// nothing leaving the phone by accident.
+  Future<String?> saveRecordingLocally(List<int> bytes) async {
+    if (activeProfileId == null || bytes.isEmpty) return null;
+    final id = _uuid.v4();
+    final file = await writeEvidence(id, bytes);
+    await repo.transact((d) async {
+      (d['evidence'] as List).add({
+        'id': id,
+        'profile_id': activeProfileId,
+        'kind': 'audio',
+        'source_kind': 'patient_report',
+        'file_name': file,
+        'sha256': sha256Hex(bytes),
+        'excerpt': '',
+        'status': 'local_only',
+        'created_at': DateTime.now().toUtc().toIso8601String(),
+      });
+      (d['messages'] as List).add({
+        'id': _uuid.v4(),
+        'profile_id': activeProfileId,
+        'role': 'user',
+        'kind': 'audio',
+        'text': 'Voice note (saved on this phone — not sent yet)',
+        'evidence_id': id,
+        'created_at': DateTime.now().toUtc().toIso8601String(),
+      });
+    });
+    await _refreshViews();
+    notifyListeners();
+    return id;
+  }
+
+  /// Explicitly send a locally saved recording for analysis (the ONLY
+  /// point at which API tokens are spent for voice).
+  Future<void> sendRecordingForAnalysis(String evidenceId) async {
+    if (activeProfileId == null) return;
+    pendingEvidenceId = evidenceId;
+    await _analyze(text: '', mediaIds: [evidenceId], evidenceId: evidenceId);
+    await _refreshViews();
+    notifyListeners();
+  }
+
+  /// Discard a locally saved (never-sent) recording: removes its
+  /// evidence + chat bubble. Zero API cost, nothing ever left the phone.
+  Future<void> discardLocalRecording(String evidenceId) async {
+    if (activeProfileId == null) return;
+    final ev = evidence.where((e) => e['id'] == evidenceId).firstOrNull;
+    final fileName = ev?['file_name']?.toString();
+    await repo.transact((d) async {
+      (d['evidence'] as List).removeWhere((e) => e['id'] == evidenceId);
+      (d['messages'] as List)
+          .removeWhere((m) => m['evidence_id'] == evidenceId);
+    });
+    if (fileName != null && fileName.isNotEmpty) {
+      try {
+        await readEvidence(fileName); // presence check only; file GC in vault layer
+      } catch (_) {}
+    }
+    await _refreshViews();
+    notifyListeners();
+  }
+
   Future<void> addMediaEvidence({
     required String kind, // photo|audio
     required List<int> bytes,
@@ -626,7 +692,7 @@ class AppController extends ChangeNotifier {
 
   /// Recall answers come from local confirmed versions only (the gateway
   /// is stateless and has no context), rendered through approved templates.
-  String _recallText() {
+  String _recallText(String loc) {
     final byMedication = <String, ProposalDraft>{};
     for (final v in versions.where((v) => v['status'] == 'confirmed')) {
       final medId = v['medication_id']?.toString();
@@ -640,15 +706,26 @@ class AppController extends ChangeNotifier {
       });
     }
     if (byMedication.isEmpty) {
-      return locale == 'hi'
-          ? 'अभी तक कोई दवा सहेजी नहीं गई है। डॉक्टर या फार्मासिस्ट ने जो कहा, वह फोटो, वॉयस नोट या संदेश भेजें, मैं उसे यहाँ सहेजूंगा।'
-          : "You have no saved medicines yet. Send a photo, voice note, or message telling me what your doctor or pharmacist said, and I'll save it here.";
+      return switch (loc) {
+        'hi' =>
+          'अभी तक कोई दवा सहेजी नहीं गई है। डॉक्टर या फार्मासिस्ट ने जो कहा, वह फोटो, वॉयस नोट या संदेश भेजें, मैं उसे यहाँ सहेजूंगा।',
+        'hinglish' =>
+          'Abhi koi dawa save nahi hai. Doctor ya pharmacist ne jo kaha, woh photo, voice note ya message bhejein, main use yahan save karunga.',
+        'onglish' =>
+          'Ebe paryanta kothi osudha save heinahi. Doctor ki pharmacist jo kahithile, seha photo, voice note ki message pathantu, mu eha save karibi.',
+        _ =>
+          "You have no saved medicines yet. Send a photo, voice note, or message telling me what your doctor or pharmacist said, and I'll save it here.",
+      };
     }
     final lines = byMedication.values
-        .map((d) => renderReadBack(d.fields, locale).join('\n'))
+        .map((d) => renderReadBack(d.fields, loc).join('\n'))
         .join('\n\n');
-    final header =
-        locale == 'hi' ? 'आपकी सहेजी दवाइयां:' : 'Your saved medicines:';
+    final header = switch (loc) {
+      'hi' => 'आपकी सहेजी दवाइयां:',
+      'hinglish' => 'Aapki save ki hui dawaaiyaan:',
+      'onglish' => 'Apananka save heithiba osudha:',
+      _ => 'Your saved medicines:',
+    };
     return '$header\n$lines';
   }
 
@@ -714,6 +791,9 @@ class AppController extends ChangeNotifier {
       return;
     }
     _clearLastFailed();
+    // Chat replies mirror the user's own style (pure vs Hinglish/Onglish
+    // Roman code-mixed); Review/clinical rendering stays in [locale].
+    final replyLocale = replyLocaleFor(text, locale);
     if (proposal.intent == 'urgent_escalation') {
       await _appendAssistant(urgentText(locale), 'urgent');
       return;
@@ -723,7 +803,7 @@ class AppController extends ChangeNotifier {
       return;
     }
     if (proposal.intent == 'recall') {
-      await _appendAssistant(_recallText(), 'text');
+      await _appendAssistant(_recallText(replyLocale), 'text');
       return;
     }
     if (proposal.drafts.isEmpty) {
@@ -756,19 +836,16 @@ class AppController extends ChangeNotifier {
     canConfirm = result.canConfirm;
     await persistPendingDraft();
     if (canConfirm) {
-      final lines = renderReadBack(pendingDraft!.fields, locale);
+      final lines = renderReadBack(pendingDraft!.fields, replyLocale);
       await _appendAssistant(
-          'Here’s what I understood — please review carefully:\n${lines.join('\n')}',
-          'review');
+          '${readBackIntro(replyLocale)}\n${lines.join('\n')}', 'review');
     } else {
       // Ask exactly one missing question at a time, in plain words.
       final question = pendingBlockers.isEmpty
-          ? clarificationFor('medicine', locale)
-          : questionForBlocker(pendingBlockers.first, locale);
+          ? clarificationFor('medicine', replyLocale)
+          : questionForBlocker(pendingBlockers.first, replyLocale);
       await _appendAssistant(
-          '$question\nJust reply in your own words — or tap “I don’t know”. '
-          'This stays as a draft until we have it complete; no reminder is set yet.',
-          'clarify');
+          '$question\n${clarifySuffix(replyLocale)}', 'clarify');
     }
   }
 

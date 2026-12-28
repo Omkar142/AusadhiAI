@@ -13,6 +13,8 @@ class OnboardingScreen extends StatefulWidget {
 
 class _OnboardingScreenState extends State<OnboardingScreen> {
   String _locale = 'en';
+  bool _largeText = false;
+  bool _highContrast = false;
   final _name = TextEditingController();
 
   @override
@@ -30,7 +32,11 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
         child: Padding(
           padding: const EdgeInsets.fromLTRB(20, 8, 20, 14),
           child: FilledButton.icon(
-            onPressed: () => c.completeOnboarding(_name.text, _locale),
+            onPressed: () async {
+              await c.setHighContrast(_highContrast);
+              await c.setLargeText(_largeText);
+              await c.completeOnboarding(_name.text, _locale);
+            },
             icon: const Icon(Icons.arrow_forward_rounded),
             label: Text(hi ? 'शुरू करें — साइन-अप नहीं चाहिए' : 'Continue'),
           ),
@@ -139,6 +145,28 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                     ),
                 ]),
               ),
+            ),
+            SectionTitle(hi ? 'पढ़ने में आसानी' : 'Easier to read'),
+            Card(
+              margin: EdgeInsets.zero,
+              child: Column(children: [
+                SwitchListTile(
+                  title: Text(hi ? 'बड़ा अक्षर' : 'Larger text'),
+                  subtitle: Text(hi
+                      ? 'ऐप में शब्द बड़े दिखेंगे।'
+                      : 'Bigger words everywhere in the app.'),
+                  value: _largeText,
+                  onChanged: (v) => setState(() => _largeText = v),
+                ),
+                SwitchListTile(
+                  title: Text(hi ? 'तेज़ कंट्रास्ट' : 'Higher contrast'),
+                  subtitle: Text(hi
+                      ? 'मज़बूत अक्षर और किनारे।'
+                      : 'Stronger text and borders.'),
+                  value: _highContrast,
+                  onChanged: (v) => setState(() => _highContrast = v),
+                ),
+              ]),
             ),
             const SizedBox(height: 14),
             const Text(

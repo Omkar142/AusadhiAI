@@ -19,32 +19,107 @@ bool localeValidated(String locale) => kSupportedLocales.contains(locale);
 
 String _l(String locale, String en, String hi) => locale == 'hi' ? hi : en;
 
+/// Style-aware template selector: pure en/hi plus experimental Roman
+/// code-mixed chat styles (Hinglish/Onglish) used only to mirror the
+/// user's own chat style. Clinical Review rendering stays in the
+/// selected pure locale.
+String _style(String locale, String en, String hi, String hinglish,
+        String onglish) =>
+    switch (locale) {
+      'hi' => hi,
+      'hinglish' => hinglish,
+      'onglish' => onglish,
+      _ => en,
+    };
+
+// Word-boundary markers (matched as whole words, never substrings —
+// "kha" inside Odia "khaibi" must not count as Hindi). Strong markers
+// are words that essentially never occur in the other language; one
+// strong token decides the style even in very short follow-ups.
+const _hindiRomanMarkers = [
+  'mujhe', 'mera', 'meri', 'hai', 'hain', 'liya', 'lena', 'dava', 'dawa',
+  'subah', 'shaam', 'roz', 'goli', 'khana', 'batao', 'kitna', 'kitni',
+  'raha', 'rahi', 'nahi', 'kya', 'kab',
+];
+const _hindiStrong = {'mujhe', 'subah', 'shaam', 'dawa', 'goli'};
+const _odiaRomanMarkers = [
+  'mu', 'ebe', 'aucha', 'heba', 'khaibi', 'neba', 'asuchi', 'kemiti',
+  'kete', 'gote', 'basi', 'kale', 'paini', 'dina', 'au', 'hela', 'thare',
+];
+const _odiaStrong = {'khaibi', 'neba', 'aucha', 'ebe', 'kemiti', 'paini'};
+
+/// Chat reply style for a user message: Roman-script Hinglish/Onglish
+/// text gets Roman replies; native-script or plain English keeps the
+/// preferred pure locale. Detection only affects chat wording, never
+/// the selected clinical locale. Short follow-ups with one strong
+/// marker (e.g. "paracetamol khaibi") resolve to that style.
+String replyLocaleFor(String userText, String preferred) {
+  if (RegExp(r'[\u0900-\u097F\u0980-\u09FF\u0A00-\u0A7F\u0A80-\u0AFF'
+          r'\u0B00-\u0B7F\u0B80-\u0BFF]')
+      .hasMatch(userText)) {
+    return preferred;
+  }
+  final tokens = userText
+      .toLowerCase()
+      .split(RegExp(r'[^a-z]+'))
+      .where((w) => w.isNotEmpty)
+      .toSet();
+  final hiStrong = tokens.any(_hindiStrong.contains);
+  final orStrong = tokens.any(_odiaStrong.contains);
+  if (orStrong && !hiStrong) return 'onglish';
+  if (hiStrong && !orStrong) return 'hinglish';
+  final hiScore = tokens.where(_hindiRomanMarkers.contains).length;
+  final orScore = tokens.where(_odiaRomanMarkers.contains).length;
+  if (orScore >= 2 && orScore >= hiScore) return 'onglish';
+  if (hiScore >= 2) return 'hinglish';
+  return preferred;
+}
+
 String mealText(MealRelation m, String locale) => switch (m) {
-      MealRelation.before =>
-        _l(locale, 'before food', 'भोजन से पहले'),
-      MealRelation.after => _l(locale, 'after food', 'भोजन के बाद'),
-      MealRelation.withFood => _l(locale, 'with food', 'भोजन के साथ'),
-      MealRelation.explicitNone =>
-        _l(locale, 'no food instruction reported', 'भोजन संबंधी कोई निर्देश नहीं बताया गया'),
-      MealRelation.unknown => _l(locale, 'food timing not reported', 'भोजन का समय नहीं बताया गया'),
+      MealRelation.before => _style(
+          locale, 'before food', 'भोजन से पहले', 'khane se pehle', 'khaiba agare'),
+      MealRelation.after => _style(
+          locale, 'after food', 'भोजन के बाद', 'khane ke baad', 'khaiba pare'),
+      MealRelation.withFood => _style(
+          locale, 'with food', 'भोजन के साथ', 'khane ke saath', 'khaiba saathare'),
+      MealRelation.explicitNone => _style(
+          locale,
+          'no food instruction reported',
+          'भोजन संबंधी कोई निर्देश नहीं बताया गया',
+          'khane ke baare mein kuch nahi bataya gaya',
+          'khaiba bisayare kichhi kahiparini'),
+      MealRelation.unknown => _style(
+          locale,
+          'food timing not reported',
+          'भोजन का समय नहीं बताया गया',
+          'khane ka time nahi bataya gaya',
+          'khaiba samaya kahiparini'),
     };
 
 String recurrenceText(DraftFields f, String locale) => switch (f.recurrence) {
-      RecurrenceKind.daily => _l(locale, 'Every day', 'हर दिन'),
-      RecurrenceKind.weekdays => _l(
+      RecurrenceKind.daily =>
+        _style(locale, 'Every day', 'हर दिन', 'Har din', 'Pratyeka dina'),
+      RecurrenceKind.weekdays => _style(
           locale,
           'on ${(f.weekdays ?? []).join(', ')}',
-          '(${f.weekdays ?? []}) दिनों पर'),
-      RecurrenceKind.everyNdays =>
-        _l(locale, 'every ${f.intervalDays} day(s)', 'हर ${f.intervalDays} दिन'),
-      RecurrenceKind.once => _l(locale, 'one time only', 'केवल एक बार'),
-      _ => _l(locale, 'schedule not confirmed', 'कार्यक्रम पुष्टि नहीं हुआ'),
+          '(${f.weekdays ?? []}) दिनों पर',
+          '(${f.weekdays ?? []}) walon par',
+          '(${f.weekdays ?? []}) dina re'),
+      RecurrenceKind.everyNdays => _style(locale, 'every ${f.intervalDays} day(s)',
+          'हर ${f.intervalDays} दिन', 'har ${f.intervalDays} din',
+          'pratyeka ${f.intervalDays} dina'),
+      RecurrenceKind.once => _style(
+          locale, 'one time only', 'केवल एक बार', 'sirf ek baar', 'kebala thare'),
+      _ => _style(locale, 'schedule not confirmed', 'कार्यक्रम पुष्टि नहीं हुआ',
+          'schedule confirm nahi hua', 'schedule sthira heinahi'),
     };
 
 /// Deterministic read-back lines from validated fields only.
 List<String> renderReadBack(DraftFields f, String locale) {
   final lines = <String>[];
-  final name = f.medicineLabel ?? _l(locale, '(name not reported)', '(नाम नहीं बताया गया)');
+  final name = f.medicineLabel ??
+      _style(locale, '(name not reported)', '(नाम नहीं बताया गया)',
+          '(naam nahi bataya gaya)', '(naan kahiparini)');
   final strength = f.printedStrength;
   lines.add(strength == null || strength.isEmpty ? name : '$name • $strength');
   for (final a in f.administrations) {
@@ -57,16 +132,21 @@ List<String> renderReadBack(DraftFields f, String locale) {
       if (a.mealRelation != MealRelation.unknown) meal,
     ];
     if (bits.isEmpty) {
-      bits.add(_l(locale, 'dose details not yet reported',
-          'खुराक की जानकारी नहीं दी गई'));
+      bits.add(_style(locale, 'dose details not yet reported',
+          'खुराक की जानकारी नहीं दी गई', 'dose ki detail abhi nahi di gayi',
+          'dose bisayare ebe kichhi kahiparini'));
     }
     lines.add('• ${bits.join(', ')}${a.alertLocalTime != null ? ' — ${formatTime12h(a.alertLocalTime)}' : ''}');
   }
-  lines.add('${_l(locale, 'Repeat', 'दोहराव')}: ${recurrenceText(f, locale)}');
+  lines.add(
+      '${_style(locale, 'Repeat', 'दोहराव', 'Dohrana', 'Punarabritti')}: ${recurrenceText(f, locale)}');
   if (f.ongoingExplicit == true) {
-    lines.add(_l(locale, 'Duration: reported as ongoing', 'अवधि: जारी रहने के रूप में बताई गई'));
+    lines.add(_style(locale, 'Duration: reported as ongoing',
+        'अवधि: जारी रहने के रूप में बताई गई', 'Duration: chalta rahega, aisa bataya gaya',
+        'Avadhi: chaliba boli kahagala'));
   } else if (f.endDate != null) {
-    lines.add('${_l(locale, 'From', 'आरंभ')} ${friendlyDate(f.startDate)} ${_l(locale, 'to', 'से')} ${friendlyDate(f.endDate)}');
+    lines.add(
+        '${_style(locale, 'From', 'आरंभ', 'Shuru', 'Aarambha')} ${friendlyDate(f.startDate)} ${_style(locale, 'to', 'से', 'se', 'ru')} ${friendlyDate(f.endDate)}');
   }
   return lines;
 }
@@ -144,12 +224,16 @@ String questionForBlocker(String code, String locale) {
       'The medicine name is unclear from that. What is it called?',
     _ => 'Could you tell me that part again, in your own words?',
   };
+  if (locale == 'hinglish' || locale == 'onglish') {
+    return _romanQuestion(kind, rest, locale, en);
+  }
   if (locale != 'hi') return en;
   // Hindi: keep the same questions fully translated for the common fields.
   final hi = switch (kind) {
     'missing' || 'uncertain' || 'no_provenance' || 'implausible' => switch (rest
         .replaceAll(RegExp(r'^administrations\.[A-Za-z0-9_-]+\.'), '')) {
         'medicine_label' => 'दवा का नाम क्या है? (या स्ट्रिप की फोटो भेजें)',
+        'dose' || 'administrations' => 'कितना लेना है, और कब?',
         'dose_quantity' => 'हर बार कितना लेना है?',
         'dose_unit' => 'वह गोली है, कैप्सूल है, या ml है?',
         'route' => 'आप इसे कैसे लेते हैं — मुँह से, इंजेक्शन से, या त्वचा पर?',
@@ -173,6 +257,86 @@ String questionForBlocker(String code, String locale) {
   };
   return hi;
 }
+
+/// Roman code-mixed (Hinglish/Onglish) chat questions. Experimental
+/// style mirroring the user's own WhatsApp-style typing; native review
+/// pending (see docs/LANGUAGE_MATRIX.md). Falls back to English for
+/// kinds without a Roman variant.
+String _romanQuestion(String kind, String rest, String locale, String en) {
+  final field = rest
+      .replaceAll(RegExp(r'^administrations\.[A-Za-z0-9_-]+\.'), '')
+      .replaceAll(RegExp(r'^administrations$'), 'dose');
+  if (locale == 'hinglish') {
+    return switch (kind) {
+      'missing' || 'uncertain' || 'no_provenance' || 'implausible' => switch (field) {
+          'medicine_label' => 'Dawa ka naam kya hai? (ya strip ki photo bhej dein)',
+          'dose' => 'Kitna lena hai, aur kab lena hai?',
+          'dose_quantity' => 'Har baar kitna lena hai?',
+          'dose_unit' => 'Woh goli hai, capsule hai, ya ml hai?',
+          'route' => 'Aap ise kaise lete hain — munh se, injection se, ya twacha par?',
+          'alert_local_time' => 'Hum aapko kis time yaad dilayein?',
+          'meal_relation' =>
+            'Kya unhone khane ke baare mein kuch kaha tha — pehle, baad mein, ya saath mein?',
+          'recurrence_kind' =>
+            'Aap ise kitni baar lete hain — har din, kuch dinon par, ya sirf ek baar?',
+          'weekdays' => 'Hafte ke kaun se din?',
+          'interval_days' => 'Kitne dinon ke baad?',
+          'start_date' => 'Aapne ise kab shuru kiya, ya kab shuru karenge?',
+          'end_date' || 'ongoing_explicit' =>
+            'Yeh kab band hona chahiye — ya yeh bina end date ke chalta rahega?',
+          _ => 'Kya aap woh hissa phir se bata sakte hain?',
+        },
+      'conflict_present' =>
+        'Do instructions mein farak lag raha hai. Pharmacist ne aapko kaunsi instruction di thi?',
+      'duplicate_alert_time' =>
+        'Do doses ka reminder time ek hi hai. Dusri dose kis time honi chahiye?',
+      _ => en,
+    };
+  }
+  return switch (kind) {
+    'missing' || 'uncertain' || 'no_provenance' || 'implausible' => switch (field) {
+        'medicine_label' => 'Osudha ra naan kana? (na strip photo pathantu)',
+        'dose' => 'Kete neba, au kebe neba?',
+        'dose_quantity' => 'Pratyeka baara kete neba?',
+        'dose_unit' => 'Se goli, capsule, ki ml?',
+        'route' => 'Apana eha kemiti nebe — munha ru, injection ru, ki twacha upare?',
+        'alert_local_time' => 'Ame apananku kete bele mone paideba?',
+        'meal_relation' =>
+          'Se khaiba bisayare kichhi kahithile ki — agare, pare, ki saathare?',
+        'recurrence_kind' =>
+          'Apana eha kete baara nebe — pratyeka dina, kichhi dina, ki kebala thare?',
+        'weekdays' => 'Saptaaha ra keun dina?',
+        'interval_days' => 'Kete dina pare?',
+        'start_date' => 'Apana eha kebe aarambha kale, ki kebe aarambha karibe?',
+        'end_date' || 'ongoing_explicit' =>
+          'Eha kebe band haba — ki eha bina sesha tarikha re chaliba?',
+        _ => 'Se angsa puni kohiparibe ki?',
+      },
+    'conflict_present' =>
+      'Dui ti nirdesha alaga laguchi. Pharmasist apananku keun nirdesha deithile?',
+    'duplicate_alert_time' =>
+      'Dui ti dose ra reminder samaya eka. Dwitiya dose kete bele haba?',
+    _ => en,
+  };
+}
+
+/// Suffix after a clarification question in chat (mirrors reply style).
+String clarifySuffix(String locale) => _style(
+      locale,
+      'Just reply in your own words — or tap “I don’t know”. This stays as a draft until we have it complete; no reminder is set yet.',
+      'बस अपने शब्दों में जवाब दें — या “I don’t know” दबाएं। यह ड्राफ्ट रहेगा जब तक पूरा न हो; अभी कोई रिमाइंडर सेट नहीं है।',
+      'Bas apne shabdon mein jawab dein — ya “I don’t know” dabayein. Yeh draft rahega jab tak pura na ho; abhi koi reminder set nahi hai.',
+      'Kebala apananka shabda re uttara diantu — ki “I don’t know” chhuantu. Eha draft rahithiba jaie paryanta pura na hue; ebe kothi reminder set heinahi.',
+    );
+
+/// Intro line before a chat read-back (mirrors reply style).
+String readBackIntro(String locale) => _style(
+      locale,
+      'Here’s what I understood — please review carefully:',
+      'यह मैंने समझा — कृपया ध्यान से देखें:',
+      'Yeh maine samjha — please dhyaan se dekhiye:',
+      'Mu eha bujhilini — dayakari dhyaana di dekhaantu:',
+    );
 
 String blockerText(String code, String locale) =>
     questionForBlocker(code, locale);
@@ -305,9 +469,10 @@ String friendlyDate(String? iso) {
 
 /// Plain route words for patient dose lines.
 String routeLabel(String? route, String locale) => switch (route) {
-      'oral' => locale == 'hi' ? 'मुँह से लें' : 'by mouth',
-      'injection' => locale == 'hi' ? 'इंजेक्शन' : 'injection',
-      'topical' => locale == 'hi' ? 'त्वचा पर लगाएं' : 'on the skin',
+      'oral' => _style(locale, 'by mouth', 'मुँह से लें', 'munh se lo', 'munha ru neba'),
+      'injection' => _style(locale, 'injection', 'इंजेक्शन', 'injection', 'injection'),
+      'topical' => _style(
+          locale, 'on the skin', 'त्वचा पर लगाएं', 'twacha par lagayein', 'twacha upare lagantu'),
       null => '',
       '' => '',
       _ => route,

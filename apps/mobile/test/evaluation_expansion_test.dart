@@ -460,6 +460,44 @@ void main() {
           reason: '${h.controller.pendingBlockers}');
     });
 
+    test('local recording saves with ZERO analyze calls until explicit send', () async {
+      var analyzeCalls = 0;
+      final h = await _gatewayController(
+        handler: (req) async {
+          if (req.url.path == '/v1/analyze') {
+            analyzeCalls++;
+            final body = jsonDecode(req.body) as Map<String, dynamic>;
+            final media = body['media'] as List;
+            final evId = (media.single as Map)['evidence_id'];
+            return http.Response(jsonEncode(_proposalJson(evId.toString())), 200);
+          }
+          return _enrollOk(req);
+        },
+      );
+      expect(await h.controller.connectGateway('invite-1234567890'), isTrue);
+      final m4a = [..._m4aMagic, 1, 2, 3];
+      final id = await h.controller.saveRecordingLocally(m4a);
+      expect(id, isNotNull);
+      expect(analyzeCalls, 0,
+          reason: 'recording must cost ZERO API tokens until explicit send');
+      final saved = h.controller.evidence
+          .firstWhere((e) => e['id'] == id);
+      expect(saved['status'], 'local_only');
+      expect(saved['kind'], 'audio');
+
+      await h.controller.sendRecordingForAnalysis(id!);
+      expect(analyzeCalls, 1,
+          reason: 'explicit send is the only point voice spends tokens');
+
+      final id2 = await h.controller.saveRecordingLocally(m4a);
+      expect(analyzeCalls, 1);
+      await h.controller.discardLocalRecording(id2!);
+      expect(
+          h.controller.evidence.any((e) => e['id'] == id2), isFalse,
+          reason: 'discard removes the saved recording locally');
+      expect(analyzeCalls, 1, reason: 'discard must never spend tokens');
+    });
+
     test('text evidence never appears in the gateway media array', () async {
       Map<String, dynamic>? analyzeBody;
       final h = await _gatewayController(
@@ -570,6 +608,69 @@ void main() {
           reason: 'dose slots from a different medicine must not be inherited');
       expect(draft.fields.doseQuantity, isNull,
           reason: 'top-level dose from the previous medicine must not be inherited');
+    });
+
+    test('Hinglish message gets a Hinglish clarification reply', () async {
+      final h = await _gatewayController(
+        handler: (req) async {
+          if (req.url.path == '/v1/analyze') {
+            final body = jsonDecode(req.body) as Map<String, dynamic>;
+            final p = _proposalJson('text:${body['request_id']}');
+            p['intent'] = 'clarify';
+            final draft = (p['drafts'] as List).first as Map<String, dynamic>;
+            final fields = draft['fields'] as Map<String, dynamic>;
+            fields['medicine_label'] = 'Zorvax';
+            fields['dose_quantity'] = null;
+            fields['dose_unit'] = null;
+            fields['route'] = null;
+            fields['administrations'] = <dynamic>[];
+            draft['provenance'] = ((draft['provenance'] as List).where((e) =>
+                (e as Map)['field'] == 'medicine_label')).toList();
+            draft['missing_fields'] = ['administrations.slot1.dose_quantity'];
+            return http.Response(jsonEncode(p), 200);
+          }
+          return _enrollOk(req);
+        },
+      );
+      expect(await h.controller.connectGateway('invite-1234567890'), isTrue);
+      await h.controller.sendText('Mujhe Zorvax lena hai roz subah');
+      final last = h.controller.messages.last;
+      expect(last['role'], 'assistant');
+      expect(last['text'].toString(), contains('Kitna lena hai, aur kab lena hai?'),
+          reason: 'chat replies must mirror the user code-mixed style');
+    });
+
+    test('Onglish message gets an Onglish clarification reply (screenshot regression)', () async {
+      final h = await _gatewayController(
+        handler: (req) async {
+          if (req.url.path == '/v1/analyze') {
+            final body = jsonDecode(req.body) as Map<String, dynamic>;
+            final p = _proposalJson('text:${body['request_id']}');
+            p['intent'] = 'clarify';
+            final draft = (p['drafts'] as List).first as Map<String, dynamic>;
+            final fields = draft['fields'] as Map<String, dynamic>;
+            fields['medicine_label'] = 'Zorvax';
+            fields['dose_quantity'] = null;
+            fields['dose_unit'] = null;
+            fields['route'] = null;
+            fields['administrations'] = <dynamic>[];
+            draft['provenance'] = ((draft['provenance'] as List).where((e) =>
+                (e as Map)['field'] == 'medicine_label')).toList();
+            draft['missing_fields'] = ['administrations.slot1.dose_quantity'];
+            return http.Response(jsonEncode(p), 200);
+          }
+          return _enrollOk(req);
+        },
+      );
+      expect(await h.controller.connectGateway('invite-1234567890'), isTrue);
+      await h.controller.sendText(
+          'Mu ebe Zorvax 250 mg neba aucha sabu bele khaiba pare dina ku thare 5 dina paini');
+      final last = h.controller.messages.last;
+      expect(last['role'], 'assistant');
+      expect(last['text'].toString(), contains('Kete neba, au kebe neba?'),
+          reason: 'Onglish input must never get a Hinglish reply');
+      expect(last['text'].toString(), isNot(contains('Kitna lena hai')),
+          reason: 'Hinglish wording must not leak into Onglish replies');
     });
 
     test('recall answers from saved medicines without creating a draft',

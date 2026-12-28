@@ -35,8 +35,23 @@ class _ChatScreenState extends State<ChatScreen> {
   Timer? _timer;
   String? _recPath;
   bool _busy = false;
+  String? _pendingAudioId;
 
   AppController get c => widget.controller;
+
+  @override
+  void initState() {
+    super.initState();
+    // Returning users (mostly seniors) must land on the latest message,
+    // not the top of old history.
+    if (widget.controller.messages.isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (_scroll.hasClients) {
+          _scroll.jumpTo(_scroll.position.maxScrollExtent);
+        }
+      });
+    }
+  }
 
   @override
   void dispose() {
@@ -140,11 +155,40 @@ class _ChatScreenState extends State<ChatScreen> {
       _snack('Recording could not be saved. Please try again.');
       return;
     }
+    // Frictionless + zero-cost: stopping saves LOCALLY only. Nothing is
+    // sent (no API tokens) until the user taps Send on the preview.
     setState(() => _busy = true);
     final bytes = await f.readAsBytes();
-    await c.addMediaEvidence(kind: 'audio', bytes: bytes);
+    final id = await c.saveRecordingLocally(bytes);
     if (!mounted) return;
     setState(() => _busy = false);
+    if (id != null) {
+      _pendingAudioId = id;
+      _snack('Saved on this phone. Tap Send when ready — nothing was sent yet.');
+    }
+    _scrollDown();
+  }
+
+  Future<void> _sendPendingAudio() async {
+    final id = _pendingAudioId;
+    if (id == null || _busy) return;
+    setState(() {
+      _busy = true;
+      _pendingAudioId = null;
+    });
+    await c.sendRecordingForAnalysis(id);
+    if (!mounted) return;
+    setState(() => _busy = false);
+    _scrollDown();
+  }
+
+  Future<void> _discardPendingAudio() async {
+    final id = _pendingAudioId;
+    if (id == null) return;
+    setState(() => _pendingAudioId = null);
+    await c.discardLocalRecording(id);
+    if (!mounted) return;
+    _snack('Recording deleted. It was never sent.');
     _scrollDown();
   }
 
@@ -203,14 +247,14 @@ class _ChatScreenState extends State<ChatScreen> {
           MockBadge(connected: c.connectedAiActive, locale: c.locale),
         ]),
         actions: [
-          IconButton(
-            tooltip: locale == 'hi' ? 'समीक्षा करें' : 'Review draft',
+          TextButton.icon(
             onPressed: c.pendingDraft == null ? null : _openReview,
             icon: Badge(
               isLabelVisible: c.pendingDraft != null && !c.canConfirm,
               label: const Text('!'),
-              child: const Icon(Icons.fact_check_outlined, size: 26),
+              child: const Icon(Icons.fact_check_outlined, size: 22),
             ),
+            label: Text(locale == 'hi' ? 'समीक्षा' : 'Review'),
           ),
         ],
       ),
@@ -266,6 +310,39 @@ class _ChatScreenState extends State<ChatScreen> {
               onPressed: _cancelBusy,
               icon: const Icon(Icons.cancel_outlined),
               label: const Text('Cancel'),
+            ),
+          ),
+        if (_pendingAudioId != null && !_recording)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 4, 12, 2),
+            child: Card(
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                          'Recording saved on this phone only — nothing sent yet.',
+                          style: TextStyle(
+                              fontSize: 15, fontWeight: FontWeight.w700)),
+                      const SizedBox(height: 8),
+                      Row(children: [
+                        Expanded(
+                          child: FilledButton.icon(
+                            onPressed: _busy ? null : _sendPendingAudio,
+                            icon: const Icon(Icons.send_rounded),
+                            label: const Text('Send for check'),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        OutlinedButton.icon(
+                          onPressed: _busy ? null : _discardPendingAudio,
+                          icon: const Icon(Icons.delete_outline),
+                          label: const Text('Delete'),
+                        ),
+                      ]),
+                    ]),
+              ),
             ),
           ),
         if (c.pendingDraft != null && !_recording)
@@ -796,17 +873,43 @@ class _Composer extends StatelessWidget {
           if (recording)
             Padding(
               padding: const EdgeInsets.only(bottom: 8),
-              child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-                const Icon(Icons.circle, color: Colors.red, size: 12),
-                const SizedBox(width: 8),
-                Text('Recording 0:${recSecs.toString().padLeft(2, '0')}',
-                    style: const TextStyle(fontWeight: FontWeight.w800)),
-                const SizedBox(width: 12),
-                TextButton.icon(
-                  onPressed: onCancelRec,
-                  icon: const Icon(Icons.delete_outline),
-                  label: const Text('Discard'),
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                Semantics(
+                  label:
+                      'Recording $recSecs seconds. Tap Stop to save on this phone.',
+                  child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        const Icon(Icons.circle, color: Colors.red, size: 12),
+                        const SizedBox(width: 8),
+                        Text(
+                            'Recording ${recSecs ~/ 60}:${(recSecs % 60).toString().padLeft(2, '0')}',
+                            style: const TextStyle(
+                                fontWeight: FontWeight.w800, fontSize: 16)),
+                      ]),
                 ),
+                const SizedBox(height: 8),
+                Row(children: [
+                  Expanded(
+                    child: FilledButton.icon(
+                      onPressed: onMic,
+                      style: FilledButton.styleFrom(
+                          backgroundColor: Colors.red,
+                          minimumSize: const Size(52, 52)),
+                      icon: const Icon(Icons.stop_rounded),
+                      label: const Text('Stop — save on phone'),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  OutlinedButton.icon(
+                    onPressed: onCancelRec,
+                    icon: const Icon(Icons.delete_outline),
+                    label: const Text('Discard'),
+                  ),
+                ]),
+                const SizedBox(height: 4),
+                const Text('Nothing is sent or charged while recording.',
+                    style: TextStyle(fontSize: 13)),
               ]),
             ),
           Row(children: [

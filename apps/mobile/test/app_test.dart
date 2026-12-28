@@ -5,6 +5,7 @@ import 'package:aushadhi_ai/features/review_screen.dart';
 import 'package:aushadhi_ai/data/vault.dart';
 import 'package:aushadhi_ai/domain/mock_ai_provider.dart';
 import 'package:aushadhi_ai/domain/scheduler.dart';
+import 'package:aushadhi_ai/features/chat_screen.dart';
 import 'package:aushadhi_ai/main.dart';
 import 'package:aushadhi_ai/platform/alarm_scheduler.dart';
 import 'package:flutter/material.dart';
@@ -380,6 +381,13 @@ void main() {
     await tester.scrollUntilVisible(find.text('Dose complete'), 200,
         scrollable: find.byType(Scrollable).first);
     expect(find.text('Dose complete'), findsOneWidget);
+    final doseFieldSizes = tester
+        .widgetList<TextField>(find.byType(TextField))
+        .map((w) => w.style?.fontSize)
+        .toList();
+    expect(doseFieldSizes.where((s) => s == 18).length, greaterThanOrEqualTo(3),
+        reason: 'dose quantity/unit/route inputs must be large (18sp) '
+            'for senior users: $doseFieldSizes');
 
     await tester.scrollUntilVisible(find.byIcon(Icons.delete_outline), 200,
         scrollable: find.byType(Scrollable).first);
@@ -427,6 +435,61 @@ void main() {
     expect(find.text('Review before saving'), findsOneWidget,
         reason: 'Correct must land on the editing (Review) page directly, '
             'not bounce through Chat');
+  });
+
+  testWidgets('chat opens scrolled to the latest message', (tester) async {
+    final c = await _controller(FakeAlarmScheduler());
+    await c.completeOnboarding('Test User', 'en');
+    for (var i = 0; i < 8; i++) {
+      await c.sendText('Metformin 500 mg daily');
+    }
+    expect(c.messages.length, greaterThan(8));
+    await tester.pumpWidget(MaterialApp(home: ChatScreen(controller: c)));
+    await tester.pumpAndSettle();
+    expect(find.text('Review'), findsOneWidget,
+        reason: 'seniors need a labeled Review button, not an icon only');
+    final pos =
+        tester.state<ScrollableState>(find.byType(Scrollable).first).position;
+    expect(pos.maxScrollExtent, greaterThan(0),
+        reason: 'precondition: history overflows one screen');
+    expect(pos.pixels, closeTo(pos.maxScrollExtent, 1),
+        reason: 'returning senior users must land on the latest message, '
+            'not the top of old history');
+  });
+
+  testWidgets('onboarding offers larger text and higher contrast',
+      (tester) async {
+    final c = await _controller(FakeAlarmScheduler());
+    await tester.pumpWidget(AushadhiApp(controller: c));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.text('Larger text'), 200,
+        scrollable: find.byType(Scrollable).first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Larger text'));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.text('Higher contrast'), 200,
+        scrollable: find.byType(Scrollable).first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Higher contrast'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Continue'));
+    await tester.pumpAndSettle();
+    expect(c.largeText, isTrue, reason: 'onboarding choice must apply');
+    expect(c.highContrast, isTrue, reason: 'onboarding choice must apply');
+    expect(find.text('Chat'), findsOneWidget);
+  });
+
+  testWidgets('composer offers frictionless local recording (big stop bar)',
+      (tester) async {
+    final c = await _controller(FakeAlarmScheduler());
+    await c.completeOnboarding('Test User', 'en');
+    await tester.pumpWidget(MaterialApp(home: ChatScreen(controller: c)));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Record voice note'), findsOneWidget);
+    expect(
+        find.textContaining('Voice note (saved on this phone'),
+        findsNothing,
+        reason: 'no recording saved yet in a fresh chat');
   });
 
   testWidgets('onboarding renders brand and mock badge', (tester) async {

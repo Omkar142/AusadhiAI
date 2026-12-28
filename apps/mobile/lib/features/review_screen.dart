@@ -594,6 +594,7 @@ class _SlotCardState extends State<_SlotCard> {
             Expanded(
               child: TextField(
                 controller: _qty,
+                style: const TextStyle(fontSize: 18),
                 decoration:
                     const InputDecoration(labelText: 'How much? (e.g. 1, 1/2)'),
                 onChanged: (v) => widget.onChanged(slot.copyWith(doseQuantity: v.trim()),
@@ -604,6 +605,7 @@ class _SlotCardState extends State<_SlotCard> {
             Expanded(
               child: TextField(
                 controller: _unit,
+                style: const TextStyle(fontSize: 18),
                 decoration: const InputDecoration(labelText: 'Unit (tablet, ml…)'),
                 onChanged: (v) => widget.onChanged(slot.copyWith(doseUnit: v.trim()),
                     '$_base.dose_unit', v.trim()),
@@ -613,6 +615,7 @@ class _SlotCardState extends State<_SlotCard> {
           const SizedBox(height: 12),
           TextField(
             controller: _route,
+            style: const TextStyle(fontSize: 18),
             decoration: const InputDecoration(
                 labelText: 'How taken? (oral, injection, topical…)',
                 prefixIcon: Icon(Icons.route_outlined)),
