@@ -23,6 +23,8 @@ DEVICE_DAILY_CAP = "20"
 DEVICE_DAILY_UNIT_CAP = "160"
 GLOBAL_INFLIGHT_LIMIT = "4"
 ALLOWED_CONSENT_VERSIONS = "v1"
+# One-tap Chat connect for real users. Strict per-IP cap in code.
+QUICK_ENROLL = "1"
 # Staging: 50/day hashed-IP enroll attempts (code default 10) — raised so
 # repeated owner enrollment retries don't lock out until UTC midnight.
 # Invites stay single-use, hashed, and short-lived regardless.
