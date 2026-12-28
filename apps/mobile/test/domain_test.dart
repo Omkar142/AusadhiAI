@@ -529,6 +529,36 @@ void main() {
     });
   });
 
+  group('tap-only dose presets (zero-typing)', () {
+    test('unit labels localize but values stay canonical', () {
+      expect(unitLabel('tablet', 'en'), 'Tablet');
+      expect(unitLabel('tablet', 'hi'), 'गोली');
+      expect(unitLabel('tablet', 'hinglish'), 'Goli');
+      expect(unitLabel('tablet', 'onglish'), 'Goli');
+      expect(unitLabel('capsule', 'onglish'), 'Capsule');
+      expect(unitLabel('ml', 'hi'), 'ml');
+      expect(unitLabel('drops', 'en'), 'Drops');
+      expect(unitLabel('spoon', 'en'), 'Spoon');
+      expect(unitLabel('puff', 'en'), 'puff',
+          reason: 'unknown legacy values pass through unchanged');
+    });
+
+    test('knownUnit maps legacy free-text units to presets', () {
+      expect(knownUnit('tablet'), 'tablet');
+      expect(knownUnit('Tablets'), 'tablet');
+      expect(knownUnit('tab'), 'tablet');
+      expect(knownUnit('goli'), 'tablet');
+      expect(knownUnit('capsules'), 'capsule');
+      expect(knownUnit('ml'), 'ml');
+      expect(knownUnit('drops'), 'drops');
+      expect(knownUnit('drop'), 'drops');
+      expect(knownUnit('spoonful'), 'spoon');
+      expect(knownUnit('puff'), isNull,
+          reason: 'unknown units stay manual (Other), never guessed');
+      expect(knownUnit(''), isNull);
+    });
+  });
+
   group('encrypted vault', () {
     test('round-trip hides plaintext and detects tampering', () async {
       final store = MemoryByteStore();

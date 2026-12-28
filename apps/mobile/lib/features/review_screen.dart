@@ -591,28 +591,37 @@ class _SlotCardState extends State<_SlotCard> {
             ),
           ]),
           const SizedBox(height: 14),
-          Row(children: [
-            Expanded(
-              child: TextField(
-                controller: _qty,
-                style: const TextStyle(fontSize: 18),
-                decoration:
-                    const InputDecoration(labelText: 'How much? (e.g. 1, 1/2)'),
-                onChanged: (v) => widget.onChanged(slot.copyWith(doseQuantity: v.trim()),
-                    '$_base.dose_quantity', v.trim()),
+          // Tap-first quantity: seniors must never need to type a
+          // fraction. Presets cover the common counts; "Other" keeps
+          // the exact typed value (and any legacy value) intact.
+          Text(
+              widget.locale == 'hi'
+                  ? 'कितना लें? (थपथपाएं)'
+                  : 'How much? (tap one)',
+              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+          const SizedBox(height: 8),
+          Wrap(spacing: 8, runSpacing: 8, children: [
+            for (final q in kQtyPresets)
+              ChoiceChip(
+                label: Text(q, style: const TextStyle(fontSize: 16)),
+                selected: slot.doseQuantity == q,
+                // Tapping a preset always selects it (ChoiceChip reports
+                // false when another chip was selected — that would
+                // clear the value instead of switching to the tap).
+                onSelected: (_) => widget.onChanged(
+                    widget.slot.copyWith(doseQuantity: q),
+                    '$_base.dose_quantity',
+                    q),
               ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: TextField(
-                controller: _unit,
-                style: const TextStyle(fontSize: 18),
-                decoration: const InputDecoration(labelText: 'Unit (tablet, ml…)'),
-                onChanged: (v) => widget.onChanged(slot.copyWith(doseUnit: v.trim()),
-                    '$_base.dose_unit', v.trim()),
-              ),
-            ),
           ]),
+          const SizedBox(height: 10),
+          TextField(
+            controller: _qty,
+            style: const TextStyle(fontSize: 18),
+            decoration: const InputDecoration(labelText: 'Other amount (e.g. 5)'),
+            onChanged: (v) => widget.onChanged(slot.copyWith(doseQuantity: v.trim()),
+                '$_base.dose_quantity', v.trim()),
+          ),
           if (looksLikeStrengthInQty(slot.doseQuantity, slot.doseUnit)) ...[
             const SizedBox(height: 10),
             Text(
@@ -621,6 +630,35 @@ class _SlotCardState extends State<_SlotCard> {
                   fontSize: 14.5, height: 1.4, color: AppTokens.amber),
             ),
           ],
+          const SizedBox(height: 14),
+          // Tap-first unit: presets write canonical values; the text
+          // field below is the "Other…" escape hatch and always shows
+          // the exact stored value (legacy free text never lost).
+          Text(
+              widget.locale == 'hi' ? 'किसमें लें? (थपथपाएं)' : 'Unit (tap one)',
+              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+          const SizedBox(height: 8),
+          Wrap(spacing: 8, runSpacing: 8, children: [
+            for (final u in kUnitPresets)
+              ChoiceChip(
+                label: Text(unitLabel(u, widget.locale),
+                    style: const TextStyle(fontSize: 16)),
+                selected: knownUnit(slot.doseUnit) == u,
+                onSelected: (_) => widget.onChanged(
+                    widget.slot.copyWith(doseUnit: u),
+                    '$_base.dose_unit',
+                    u),
+              ),
+          ]),
+          const SizedBox(height: 10),
+          TextField(
+            controller: _unit,
+            style: const TextStyle(fontSize: 18),
+            decoration:
+                const InputDecoration(labelText: 'Other unit (e.g. puff)'),
+            onChanged: (v) => widget.onChanged(slot.copyWith(doseUnit: v.trim()),
+                '$_base.dose_unit', v.trim()),
+          ),
           const SizedBox(height: 12),
           TextField(
             controller: _route,
@@ -637,10 +675,10 @@ class _SlotCardState extends State<_SlotCard> {
               ChoiceChip(
                 label: Text(routeLabel(v, widget.locale)),
                 selected: slot.route == v,
-                onSelected: (sel) => widget.onChanged(
-                    slot.copyWith(route: sel ? v : ''),
+                onSelected: (_) => widget.onChanged(
+                    widget.slot.copyWith(route: v),
                     '$_base.route',
-                    sel ? routeLabel(v, widget.locale) : ''),
+                    routeLabel(v, widget.locale)),
               ),
           ]),
           const SizedBox(height: 12),

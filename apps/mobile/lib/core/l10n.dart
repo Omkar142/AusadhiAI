@@ -487,6 +487,40 @@ String friendlyDate(String? iso) {
   return '${d.day} ${months[d.month - 1]} ${d.year}';
 }
 
+/// Tap-only dose unit presets. Values are canonical English stored in
+/// the draft (safety checks read them); labels localize for display.
+const kUnitPresets = ['tablet', 'capsule', 'ml', 'drops', 'spoon'];
+
+/// Maps any legacy/free-text unit to a preset, or null when unknown
+/// (unknown stays manual under "Other" — never guessed).
+String? knownUnit(String? raw) {
+  final u = (raw ?? '').trim().toLowerCase();
+  if (u.isEmpty) return null;
+  if (kUnitPresets.contains(u)) return u;
+  if (u.contains('tablet') || u == 'tab' || u == 'tabs' || u == 'goli') {
+    return 'tablet';
+  }
+  if (u.contains('capsule') || u == 'cap' || u == 'caps') return 'capsule';
+  if (u == 'ml' || u.contains('millilit')) return 'ml';
+  if (u.contains('drop')) return 'drops';
+  if (u.contains('spoon')) return 'spoon';
+  return null;
+}
+
+/// Display label for a dose unit in the user's style.
+String unitLabel(String unit, String locale) => switch (unit) {
+      'tablet' => _style(locale, 'Tablet', 'गोली', 'Goli', 'Goli'),
+      'capsule' => _style(locale, 'Capsule', 'कैप्सूल', 'Capsule', 'Capsule'),
+      'ml' => 'ml',
+      'drops' => _style(locale, 'Drops', 'बूंदें', 'Drops', 'Bundha'),
+      'spoon' =>
+        _style(locale, 'Spoon', 'चम्मच', 'Chammach', 'Chamacha'),
+      _ => unit,
+    };
+
+/// Tap-only quantity presets (fractions seniors struggle to type).
+const kQtyPresets = ['1/4', '1/2', '1', '1½', '2', '3'];
+
 /// Plain route words for patient dose lines.
 String routeLabel(String? route, String locale) => switch (route) {
       'oral' => _style(locale, 'by mouth', 'मुँह से लें', 'munh se lo', 'munha ru neba'),

@@ -479,6 +479,41 @@ void main() {
     expect(find.text('Chat'), findsOneWidget);
   });
 
+  testWidgets('dose card offers tap-only unit and quantity presets',
+      (tester) async {
+    final c = await _controller(FakeAlarmScheduler());
+    await c.completeOnboarding('Test User', 'en');
+    await c.sendText(
+        'Metformin 500 mg, 1 tablet by mouth with food at 08:00, '
+        'once daily, from ${fmtDate(DateTime.now())} for 5 days');
+    await tester.pumpWidget(MaterialApp(home: ReviewScreen(controller: c)));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.text('Dose 1'), 200,
+        scrollable: find.byType(Scrollable).first);
+    // Unit presets: tap Capsule instead of typing "capsule".
+    await tester.scrollUntilVisible(find.text('Capsule'), 200,
+        scrollable: find.byType(Scrollable).first);
+    await tester.ensureVisible(find.ancestor(
+        of: find.text('Capsule'), matching: find.byType(ChoiceChip)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.ancestor(
+        of: find.text('Capsule'), matching: find.byType(ChoiceChip)));
+    await tester.pumpAndSettle();
+    expect(c.pendingDraft!.fields.administrations.single.doseUnit, 'capsule',
+        reason: 'unit preset tap must set canonical unit without typing');
+    // Quantity presets: tap 1/2 instead of typing a fraction.
+    await tester.scrollUntilVisible(find.text('1/2'), 200,
+        scrollable: find.byType(Scrollable).first);
+    await tester.ensureVisible(find.ancestor(
+        of: find.text('1/2'), matching: find.byType(ChoiceChip)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.ancestor(
+        of: find.text('1/2'), matching: find.byType(ChoiceChip)));
+    await tester.pumpAndSettle();
+    expect(c.pendingDraft!.fields.administrations.single.doseQuantity, '1/2',
+        reason: 'quantity preset tap must set the fraction without typing');
+  });
+
   testWidgets('composer offers frictionless local recording (big stop bar)',
       (tester) async {
     final c = await _controller(FakeAlarmScheduler());
