@@ -415,6 +415,22 @@ void main() {
           draftWith(qty: '1/2', unit: 'tablet', strength: '500 mg'),
           knownEvidenceIds: const {'ev1'});
       expect(sane.canConfirm, isTrue, reason: '${sane.blockers}');
+      // Emulator screenshot regression: "150mg" typed as QUANTITY with
+      // unit tablet is the strip STRENGTH mistaken for a tablet count.
+      // Must block with the specific strength code, never silently pass
+      // as 150 tablets — and never the generic implausible question.
+      expect(blockedFor('150mg', 'tablet', '', 'implausible:administrations.slot1.dose_quantity.strength'),
+          isTrue);
+      expect(blockedFor('150 mg', 'tablet', '', 'implausible:administrations.slot1.dose_quantity.strength'),
+          isTrue);
+      expect(blockedFor('150mg', 'tablet', '150 mg', 'implausible:administrations.slot1.dose_quantity.strength'),
+          isTrue);
+      // A liquid dose written with its unit is fine: "5ml" / unit ml.
+      final liquid = evaluateDraft(
+          draftWith(qty: '5ml', unit: 'ml', strength: ''),
+          knownEvidenceIds: const {'ev1'});
+      expect(liquid.canConfirm, isTrue,
+          reason: '5ml with unit ml is a sane liquid dose: ${liquid.blockers}');
     });
 
     test('schedule invalid-date blockers ask about dates, not generic fallback', () {
@@ -476,6 +492,25 @@ void main() {
       expect(replyLocaleFor('Zorvax neba aucha', 'en'), 'onglish');
       expect(replyLocaleFor('ebe', 'hinglish'), 'onglish');
       expect(replyLocaleFor('Mujhe Zorvax lena hai', 'en'), 'hinglish');
+    });
+
+    test('strength-in-quantity gets specific guidance, not the generic question', () {
+      expect(
+          questionForBlocker(
+              'implausible:administrations.slot1.dose_quantity.strength', 'en'),
+          contains('150mg'));
+      expect(
+          questionForBlocker(
+              'implausible:administrations.slot1.dose_quantity.strength', 'hi'),
+          contains('150mg'));
+      expect(
+          questionForBlocker(
+              'implausible:administrations.slot1.dose_quantity.strength', 'hinglish'),
+          contains('strip par likhi strength'));
+      expect(
+          questionForBlocker(
+              'implausible:administrations.slot1.dose_quantity.strength', 'onglish'),
+          contains('strength'));
     });
 
     test('questionForBlocker speaks Hinglish and Onglish', () {

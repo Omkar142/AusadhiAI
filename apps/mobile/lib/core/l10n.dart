@@ -184,9 +184,29 @@ String questionForField(String field) {
   };
 }
 
+/// Guidance when a printed strength (e.g. "150mg") was typed as the
+/// dose quantity with a tablet/capsule unit. Strength ≠ count: the
+/// user must say how many whole tablets (usually 1), not the mg on
+/// the strip. Never guesses the count.
+String strengthInQtyGuidance(String locale) => _style(
+      locale,
+      'That looks like the strength printed on the strip (like 150mg), '
+      'not how many tablets to take. Please write how many tablets — '
+      '1, 1/2, or 2. The mg stays only as the strip strength.',
+      'यह स्ट्रिप पर छपी हुई ताकत (जैसे 150mg) लगती है, कितनी गोलियां लेनी हैं वह नहीं। '
+      'कृपया लिखें कितनी गोलियां — 1, 1/2, या 2। mg केवल स्ट्रिप की ताकत के रूप में रहेगा।',
+      'Yeh strip par likhi strength (jaise 150mg) lag rahi hai, kitni goliyan leni hain woh nahi. '
+      'Please likhein kitni goliyan — 1, 1/2, ya 2. mg sirf strip strength ke roop mein rahega.',
+      'Eha strip re lekha strength (jemiti 150mg) laguchi, kete goli neba seha nuhen. '
+      'Dayakari lekhaantu kete goli — 1, 1/2, ki 2. mg kebala strip strength achiba.',
+    );
+
 String questionForBlocker(String code, String locale) {
   final kind = code.split(':').first;
   final rest = code.contains(':') ? code.substring(code.indexOf(':') + 1) : '';
+  if (rest.endsWith('.dose_quantity.strength')) {
+    return strengthInQtyGuidance(locale);
+  }
   final en = switch (kind) {
     'missing' => questionForField(rest),
     'implausible' => 'Please check — ${questionForField(rest)}',

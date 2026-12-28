@@ -4,6 +4,7 @@ import 'package:intl/intl.dart';
 import '../app_controller.dart';
 import '../core/l10n.dart';
 import '../domain/models.dart';
+import '../domain/safety_policy.dart';
 import 'design.dart';
 
 class ReviewScreen extends StatefulWidget {
@@ -612,6 +613,14 @@ class _SlotCardState extends State<_SlotCard> {
               ),
             ),
           ]),
+          if (looksLikeStrengthInQty(slot.doseQuantity, slot.doseUnit)) ...[
+            const SizedBox(height: 10),
+            Text(
+              strengthInQtyGuidance(widget.locale),
+              style: const TextStyle(
+                  fontSize: 14.5, height: 1.4, color: AppTokens.amber),
+            ),
+          ],
           const SizedBox(height: 12),
           TextField(
             controller: _route,

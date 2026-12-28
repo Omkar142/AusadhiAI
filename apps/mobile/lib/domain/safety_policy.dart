@@ -14,10 +14,19 @@ class SafetyResult {
 
 /// Parses a reported dose quantity exactly as written (fractions like
 /// "1/2" and "½" stay exact strings in the draft; this is only for the
-/// plausibility check). Returns null when unparseable.
-double? _parseQty(String? s) {
+/// plausibility check). Returns null when unparseable. A trailing
+/// liquid unit ("5ml") parses when the draft unit is ml/drops.
+double? _parseQtyFor(String? s, String unit) {
   if (s == null) return null;
   var t = s.trim().replaceAll('½', '0.5');
+  final u = unit.trim().toLowerCase();
+  if ((u == 'ml' || u.contains('drop')) &&
+      RegExp(r'^\d+(?:\.\d+)?\s*(ml|drops?)$', caseSensitive: false)
+          .hasMatch(t)) {
+    t = RegExp(r'^\s*(\d+(?:\.\d+)?)', caseSensitive: false)
+            .firstMatch(t)!
+            .group(1)!;
+  }
   if (RegExp(r'^\d{1,3}(,\d{3})+(\.\d+)?$').hasMatch(t)) {
     t = t.replaceAll(',', '');
   } else {
@@ -31,6 +40,18 @@ double? _parseQty(String? s) {
     return num / den;
   }
   return double.tryParse(t);
+}
+
+/// True when the quantity text looks like a printed STRENGTH mistakenly
+/// typed as a tablet/capsule count ("150mg", "500 mg" with unit
+/// tablet). Strength is never a dose count.
+bool looksLikeStrengthInQty(String? qty, String? unit) {
+  final q = (qty ?? '').trim().toLowerCase();
+  final u = (unit ?? '').trim().toLowerCase();
+  if (q.isEmpty) return false;
+  final solid = u.contains('tablet') || u.contains('capsule');
+  if (!solid) return false;
+  return RegExp(r'^\d+(?:\.\d+)?\s*(mg|mcg|g|µg|ug|iu|%)$').hasMatch(q);
 }
 
 String? _provFor(List<FieldProvenance> prov, String field) {
@@ -149,15 +170,21 @@ SafetyResult evaluateDraft(
     // Quantity plausibility (structural typo-catchers only, no drug-specific
     // thresholds): unparseable/zero quantities and absurd magnitudes
     // (e.g. "100 tablet" from a misread "1000 mg") must be re-checked.
+    // A strength typed as a count ("150mg" + tablet) gets its own
+    // specific code so the UI can explain, not just re-ask generically.
     if ((a.doseQuantity ?? '').trim().isNotEmpty) {
-      final qty = _parseQty(a.doseQuantity);
-      final unitLower = (a.doseUnit ?? '').trim().toLowerCase();
-      final absurd = qty == null ||
-          qty <= 0 ||
-          ((unitLower.contains('tablet') || unitLower.contains('capsule')) &&
-              qty > 50) ||
-          ((unitLower == 'ml' || unitLower.contains('drop')) && qty > 5000);
-      if (absurd) b.add('implausible:$base.dose_quantity');
+      if (looksLikeStrengthInQty(a.doseQuantity, a.doseUnit)) {
+        b.add('implausible:$base.dose_quantity.strength');
+      } else {
+        final qty = _parseQtyFor(a.doseQuantity, a.doseUnit ?? '');
+        final unitLower = (a.doseUnit ?? '').trim().toLowerCase();
+        final absurd = qty == null ||
+            qty <= 0 ||
+            ((unitLower.contains('tablet') || unitLower.contains('capsule')) &&
+                qty > 50) ||
+            ((unitLower == 'ml' || unitLower.contains('drop')) && qty > 5000);
+        if (absurd) b.add('implausible:$base.dose_quantity');
+      }
     }
     if (a.evidenceIds.isEmpty) {
       b.add('missing:$base.evidence_ids');
