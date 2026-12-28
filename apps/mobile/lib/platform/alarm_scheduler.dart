@@ -13,12 +13,16 @@ class AlarmSpec {
     required this.epochMillis,
     required this.title,
     required this.body,
+    this.soundPath,
   });
   final int requestCode;
   final String occurrenceKey;
   final int epochMillis;
   final String title;
   final String body;
+  /// Precomputed spoken phrase file (preferred-language tone). Null
+  /// means the default bell; synthesis never happens at alarm time.
+  final String? soundPath;
 }
 
 abstract interface class AlarmScheduler {
@@ -38,6 +42,7 @@ class MethodChannelAlarmScheduler implements AlarmScheduler {
       'epochMillis': spec.epochMillis,
       'title': spec.title,
       'body': spec.body,
+      if (spec.soundPath != null) 'soundPath': spec.soundPath,
     });
     return ok ?? false;
   }

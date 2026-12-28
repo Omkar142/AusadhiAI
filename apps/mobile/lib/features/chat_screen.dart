@@ -260,6 +260,39 @@ class _ChatScreenState extends State<ChatScreen> {
         ],
       ),
       body: Column(children: [
+        // One-tap AI connect: real users must never hunt through
+        // Settings or paste invite codes. Shown only while
+        // disconnected and only in gateway-configured builds.
+        if (c.gateway != null && !c.connectedAiActive)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+            child: SizedBox(
+              width: double.infinity,
+              child: FilledButton.icon(
+                onPressed: c.gatewayBusy
+                    ? null
+                    : () async {
+                        final ok = await c.quickConnect();
+                        if (!mounted) return;
+                        setState(() {});
+                        _snack(ok
+                            ? 'Connected AI is on. You can now send photo, voice, or text.'
+                            : (c.gatewayError ??
+                                'Could not connect yet — check internet and try again.'));
+                      },
+                icon: Icon(c.gatewayBusy
+                    ? Icons.hourglass_top_rounded
+                    : Icons.cloud_done_outlined),
+                label: Text(c.gatewayBusy
+                    ? 'Connecting…'
+                    : (locale == 'hi' ? 'AI जोड़ें' : 'Connect AI')),
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size(52, 56),
+                  textStyle: const TextStyle(fontSize: 18),
+                ),
+              ),
+            ),
+          ),
         Expanded(
           child: msgs.isEmpty
               ? _Welcome(

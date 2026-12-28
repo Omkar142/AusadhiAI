@@ -66,13 +66,14 @@ object AlarmIntents {
         return am.canScheduleExactAlarms()
     }
 
-    fun specJson(requestCode: Int, occurrenceKey: String, epochMillis: Long, title: String, body: String): String {
+    fun specJson(requestCode: Int, occurrenceKey: String, epochMillis: Long, title: String, body: String, soundPath: String? = null): String {
         return JSONObject().apply {
             put("requestCode", requestCode)
             put("occurrenceKey", occurrenceKey)
             put("epochMillis", epochMillis)
             put("title", title)
             put("body", body)
+            if (soundPath != null) put("soundPath", soundPath)
         }.toString()
     }
 

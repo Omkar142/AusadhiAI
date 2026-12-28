@@ -544,6 +544,28 @@ String alarmLabel(String? status) => switch (status) {
       _ => 'Reminder scheduled',
     };
 
+/// Approved spoken reminder phrase for one dose slot, rendered only
+/// from validated fields through templates (never raw model text).
+/// Precomputed at confirm time and played as the alarm sound; the
+/// bell remains the fallback when no voice pack exists.
+String alarmPhrase(String medName, AdministrationSlot slot, String locale) {
+  final qty = (slot.doseQuantity ?? '').trim();
+  final unit = knownUnit(slot.doseUnit) ?? (slot.doseUnit ?? '').trim();
+  final amount = [qty, unitLabel(unit, locale)]
+      .where((s) => s.isNotEmpty)
+      .join(' ');
+  final name = medName.trim().isEmpty ? 'medicine' : medName.trim();
+  final when =
+      slot.alertLocalTime != null ? formatTime12h(slot.alertLocalTime) : '';
+  return _style(
+    locale,
+    'Medicine time. Take $amount $name${when.isEmpty ? '' : ' at $when'}.',
+    'दवा का समय हुआ। $name $amount लें${when.isEmpty ? '' : ' — $when'}।',
+    'Dawa ka time ho gaya. $amount $name lo${when.isEmpty ? '' : ' — $when'}।',
+    'Osudha samaya heigala. $amount $name neba${when.isEmpty ? '' : ' — $when'}।',
+  );
+}
+
 /// Complete dose line — fixes truncated "1 tablet · with" (§4/§8).
 String doseSummary(String? qty, String? unit, String? route, String? mealJson,
     String locale) {

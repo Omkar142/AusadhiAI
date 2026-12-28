@@ -257,6 +257,50 @@ test('enroll is rate limited per invite hash per hour before consuming', async (
   assert.ok([...store.counters.keys()].some((k) => k.startsWith('enroll:inv:')));
 });
 
+test('quick-enroll: flag-off fails closed, flag-on issues token under strict caps', async () => {
+  // Real senior users cannot find Settings or paste invite codes.
+  // Quick-enroll lets the app connect in one tap, but ONLY when the
+  // owner enables QUICK_ENROLL=1, and only under a much stricter
+  // per-IP daily cap. Default (unset) must fail closed.
+  const quickRaw = async (handler) => {
+    const req = new Request('http://gw/v1/quick-enroll', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'cf-connecting-ip': IP },
+      body: JSON.stringify({ device_id: DEVICE_ID }),
+    });
+    return handler(req);
+  };
+
+  // Flag off (default): 404 closed, no token minted.
+  {
+    const { handler, store } = makeGateway();
+    const res = await quickRaw(handler);
+    assert.equal(res.status, 404);
+    assert.equal(store.tokens.size, 0);
+  }
+
+  // Flag on: token issued; strict per-IP cap (2) then rate-limits.
+  {
+    const { handler, store } = makeGateway({
+      env: { QUICK_ENROLL: '1', QUICK_ENROLL_IP_DAILY_LIMIT: '2' },
+    });
+    const ok1 = await quickRaw(handler);
+    assert.equal(ok1.status, 200);
+    const j1 = await ok1.json();
+    assert.equal(typeof j1.token, 'string');
+    assert.ok(j1.token.length >= 20);
+    const ok2 = await quickRaw(handler);
+    assert.equal(ok2.status, 200);
+    const limited = await quickRaw(handler);
+    assert.equal(limited.status, 429);
+    assert.deepEqual(await limited.json(), { error: 'rate_limited' });
+    // Analyze works with the quick token (full caps still apply there).
+    const body = { ...analyzeBody(), request_id: 'quick-req-1' };
+    const res = await postJson(handler, '/v1/analyze', body, j1.token);
+    assert.equal(res.status, 200);
+  }
+});
+
 test('analyze requires a valid, active bearer token', async () => {
   const { handler, store } = makeGateway();
   const body = analyzeBody();

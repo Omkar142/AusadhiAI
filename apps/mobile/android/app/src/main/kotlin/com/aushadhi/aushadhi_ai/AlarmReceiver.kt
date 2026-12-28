@@ -16,6 +16,7 @@ class AlarmReceiver : BroadcastReceiver() {
         var title = "Medicine reminder"
         var body = "Open Aushadhi AI to see your saved instructions."
         var occurrenceKey = ""
+        var soundPath: String? = null
         if (requestCode >= 0) {
             val raw = prefs.getString("spec_$requestCode", null)
             if (raw != null) {
@@ -24,6 +25,7 @@ class AlarmReceiver : BroadcastReceiver() {
                     title = o.optString("title", title).ifEmpty { title }
                     body = o.optString("body", body).ifEmpty { body }
                     occurrenceKey = o.optString("occurrenceKey")
+                    soundPath = o.optString("soundPath").ifEmpty { null }
                 } catch (_: Exception) { /* fall back to defaults */ }
             }
             prefs.edit().remove("spec_$requestCode").apply()
@@ -32,12 +34,21 @@ class AlarmReceiver : BroadcastReceiver() {
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         // v2 channel: HIGH importance + default notification sound + vibration
         // so a due dose is actually noticed (v1 DEFAULT channel persisted by
-        // the system cannot be upgraded in place).
-        val channelId = "medication_reminders_v2"
+        // the system cannot be upgraded in place). v3 carries the
+        // preferred-language spoken phrase as its sound when present;
+        // missing/unreadable files fall back to the bell (v2).
+        val spokenUri = soundPath?.let { p ->
+            try {
+                val f = java.io.File(p)
+                if (f.exists() && f.length() > 0) android.net.Uri.fromFile(f) else null
+            } catch (_: Exception) { null }
+        }
+        val channelId = if (spokenUri != null) "medication_reminders_v3" else "medication_reminders_v2"
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val soundUri = spokenUri ?: android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_NOTIFICATION)
             val channel = NotificationChannel(channelId, "Medication reminders", NotificationManager.IMPORTANCE_HIGH).apply {
                 setSound(
-                    android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_NOTIFICATION),
+                    soundUri,
                     android.media.AudioAttributes.Builder()
                         .setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION)
                         .build()

@@ -7,8 +7,10 @@ library;
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:uuid/uuid.dart';
 
@@ -95,6 +97,34 @@ class AppController extends ChangeNotifier {
     } catch (_) {
       return false;
     }
+  }
+
+  /// Precompute the preferred-language spoken reminder phrase for one
+  /// slot at confirm time (never at alarm time). Returns a file path,
+  /// or null when no validated pack supports the locale — the alarm
+  /// then uses the default bell. The phrase comes only from approved
+  /// templates over validated fields ([alarmPhrase]).
+  Future<String?> precomputeAlarmTone(
+      String medName, AdministrationSlot slot, String versionId) async {
+    if (!tts.supports(locale)) return null;
+    try {
+      final phrase = alarmPhrase(medName, slot, locale);
+      final bytes = await tts.synthesize(phrase, locale);
+      if (bytes.isEmpty) return null;
+      final docs = await _alarmToneDir();
+      final file =
+          File('${docs.path}/tone_${versionId}_${slot.slotRef}.wav');
+      await file.parent.create(recursive: true);
+      await file.writeAsBytes(bytes, flush: true);
+      return file.path;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<Directory> _alarmToneDir() async {
+    final docs = await getApplicationDocumentsDirectory();
+    return Directory('${docs.path}/alarm_tones');
   }
 
   final _uuid = const Uuid();
@@ -350,6 +380,54 @@ class AppController extends ChangeNotifier {
     try {
       final deviceId = await _gatewayDeviceId();
       await g.enroll(invite: trimmed, deviceId: deviceId);
+      ai = GatewayAiProvider(client: g);
+      gatewayConnected = true;
+      gatewayBusy = false;
+      gatewayError = null;
+      notifyListeners();
+      return true;
+    } on AiProviderException catch (e) {
+      gatewayBusy = false;
+      gatewayError = _gatewayEnrollErrorMessage(e);
+      notifyListeners();
+      return false;
+    } catch (_) {
+      gatewayBusy = false;
+      gatewayError =
+          'Could not connect. Check your internet connection and try again.';
+      notifyListeners();
+      return false;
+    }
+  }
+
+  /// One-tap connect from Chat (no Settings, no invite typing) for
+  /// real users. Falls back to invite enroll when quick-enroll is
+  /// disabled server-side. Returns false with [gatewayError] set.
+  Future<bool> quickConnect() async {
+    final g = gateway;
+    if (g == null) {
+      gatewayError =
+          'This build works offline only — connected AI is not set up.';
+      notifyListeners();
+      return false;
+    }
+    if (gatewayBusy) return false;
+    gatewayBusy = true;
+    gatewayError = null;
+    notifyListeners();
+    try {
+      final deviceId = await _gatewayDeviceId();
+      try {
+        await g.quickEnroll(deviceId: deviceId);
+      } on AiProviderException catch (e) {
+        if (e.code != 'quick_disabled') rethrow;
+        gatewayError =
+            'One-tap connect is not switched on yet. Use Settings → '
+            'Connected AI with an invite, or ask the study team.';
+        gatewayBusy = false;
+        notifyListeners();
+        return false;
+      }
       ai = GatewayAiProvider(client: g);
       gatewayConnected = true;
       gatewayBusy = false;
@@ -1259,6 +1337,15 @@ class AppController extends ChangeNotifier {
       });
     });
 
+    // Precompute preferred-language spoken tones BEFORE scheduling so
+    // alarms never synthesize under time pressure; failures keep bell.
+    final toneBySlot = <String, String?>{};
+    if (tts.supports(locale)) {
+      for (final slot in f.administrations) {
+        toneBySlot[slot.slotRef] = await precomputeAlarmTone(
+            f.medicineLabel ?? 'Medicine', slot, versionId);
+      }
+    }
     pendingDraft = null;
     pendingBlockers = [];
     canConfirm = false;
@@ -1267,7 +1354,7 @@ class AppController extends ChangeNotifier {
     // Ask BEFORE draining the outbox: an alert set for the current minute
     // fires as soon as it is scheduled, and must be allowed to post.
     final notifGranted = await _requestNotificationPermission();
-    await processOutbox();
+    await processOutbox(toneBySlot: toneBySlot);
     await _refreshViews();
     // Report honestly if notification permission (or exact-alarm access)
     // is still off: scheduled-but-invisible is not "set".
@@ -1281,7 +1368,9 @@ class AppController extends ChangeNotifier {
   }
 
   /// Idempotent outbox processing; safe to re-run after crash/reboot.
-  Future<void> processOutbox() async {
+  /// [toneBySlot] carries confirm-time precomputed spoken phrases
+  /// (slotRef -> file path); absent slots use the default bell.
+  Future<void> processOutbox({Map<String, String?> toneBySlot = const {}}) async {
     final data = await repo.load();
     final outbox = repo
         .collection(data, 'alarm_outbox')
@@ -1319,12 +1408,14 @@ class AppController extends ChangeNotifier {
             .firstWhere((m) => m['id'] == occ['medication_id'],
                 orElse: () => {'name': 'Medicine'})['name']
             .toString();
+        final slotRef = occ['slot_ref']?.toString() ?? '';
         final ok = await alarms.schedule(AlarmSpec(
           requestCode: code,
           occurrenceKey: op['occurrence_key'].toString(),
           epochMillis: epoch,
           title: medName,
           body: 'Reminder from your saved instructions. Open Aushadhi AI to log.',
+          soundPath: toneBySlot[slotRef],
         ));
         scheduled = ok;
         newState = ok ? 'done' : 'failed';

@@ -40,6 +40,10 @@ export function resolveConfig(env = {}) {
     globalInflightLimit: posInt(env.GLOBAL_INFLIGHT_LIMIT, 4),
     ipDailyEnrollLimit: posInt(env.IP_DAILY_ENROLL_LIMIT, 10),
     inviteHourlyEnrollLimit: posInt(env.INVITE_HOURLY_ENROLL_LIMIT, 5),
+    // One-tap quick-enroll for real users (no Settings/invite typing).
+    // Disabled unless the owner sets QUICK_ENROLL=1. Strict per-IP cap.
+    quickEnrollEnabled: env.QUICK_ENROLL === '1',
+    quickEnrollIpDailyLimit: posInt(env.QUICK_ENROLL_IP_DAILY_LIMIT, 5),
   };
 }
 
@@ -262,6 +266,39 @@ export function createHandler({ store = null, provider = null, config }) {
     return { tokenHash, deviceId: row.deviceId };
   }
 
+  async function handleQuickEnroll(request, now) {
+    // One-tap connect: no invite, no Settings. Owner-flag-gated
+    // (QUICK_ENROLL=1) and capped far stricter than invite enroll.
+    // Full analyze caps/consent/mode gates still apply afterwards.
+    if (!cfg.quickEnrollEnabled) return json({ error: 'not_found' }, 404);
+    if (mediaType(request) !== 'application/json') return genericAuthError();
+    const read = await readBodyLimited(request, 1024);
+    if (read.tooLarge) return json({ error: 'too_large' }, 413);
+    if (read.error) return genericAuthError();
+    let body;
+    try { body = JSON.parse(read.text); } catch { return genericAuthError(); }
+    if (!body || typeof body !== 'object' || Array.isArray(body)) return genericAuthError();
+    const deviceId = typeof body.device_id === 'string' ? body.device_id : '';
+    if (!DEVICE_ID_RE.test(deviceId)) return genericAuthError();
+    const ip = (request.headers.get('cf-connecting-ip') || 'unknown').trim() || 'unknown';
+    try {
+      const ipBucket = await sha256Hex(ip + ':' + utcDay(now));
+      const ok = await store.hit('quick-enroll:ip:' + ipBucket, cfg.quickEnrollIpDailyLimit);
+      if (!ok) {
+        return json({ error: 'rate_limited' }, 429, {
+          'retry-after': String(secondsUntilUtcMidnight(now)),
+        });
+      }
+      const token = randomToken();
+      const tokenHash = await sha256Hex(token);
+      const expiresAt = now + TOKEN_TTL_MS;
+      await store.createToken(tokenHash, deviceId, expiresAt);
+      return json({ token, expires_at: expiresAt });
+    } catch {
+      return unavailable('store_error');
+    }
+  }
+
   async function handleRevoke(auth) {
     try {
       await store.revokeToken(auth.tokenHash);
@@ -427,13 +464,14 @@ export function createHandler({ store = null, provider = null, config }) {
     if (path === '/v1/admin/invites') return json({ error: 'not_found' }, 404);
 
     if (!store) {
-      if (path === '/v1/enroll' || path === '/v1/analyze' || path === '/v1/revoke') {
+      if (path === '/v1/enroll' || path === '/v1/quick-enroll' || path === '/v1/analyze' || path === '/v1/revoke') {
         return unavailable('store_missing');
       }
       return json({ error: 'not_found' }, 404);
     }
 
     if (method === 'POST' && path === '/v1/enroll') return handleEnroll(request, now);
+    if (method === 'POST' && path === '/v1/quick-enroll') return handleQuickEnroll(request, now);
 
     if (method === 'POST' && (path === '/v1/analyze' || path === '/v1/revoke')) {
       const auth = await authenticate(request, now);

@@ -21,7 +21,8 @@ class MainActivity : FlutterActivity() {
                         val epochMillis = (call.argument<Number>("epochMillis"))?.toLong() ?: 0L
                         val title = call.argument<String>("title") ?: "Medicine reminder"
                         val body = call.argument<String>("body") ?: ""
-                        val json = AlarmIntents.specJson(requestCode, occurrenceKey, epochMillis, title, body)
+                        val soundPath = call.argument<String>("soundPath")
+                        val json = AlarmIntents.specJson(requestCode, occurrenceKey, epochMillis, title, body, soundPath)
                         // Extras ride on the receiver intent via prefs; also attach for receivers
                         // created without prefs (already covered by AlarmReceiver prefs read).
                         val ok = AlarmIntents.register(this, requestCode, epochMillis, json)

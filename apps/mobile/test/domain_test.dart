@@ -559,6 +559,25 @@ void main() {
     });
   });
 
+  group('localized alarm phrases', () {
+    test('alarmPhrase renders approved template in each style', () {
+      const slot = AdministrationSlot(
+        slotRef: 'slot1',
+        doseQuantity: '1',
+        doseUnit: 'tablet',
+        alertLocalTime: '08:00',
+      );
+      expect(alarmPhrase('Paracetamol', slot, 'en'),
+          'Medicine time. Take 1 Tablet Paracetamol at 8:00 AM.');
+      expect(alarmPhrase('Paracetamol', slot, 'hi'),
+          contains('दवा का समय हुआ'));
+      expect(alarmPhrase('Paracetamol', slot, 'hinglish'),
+          'Dawa ka time ho gaya. 1 Goli Paracetamol lo — 8:00 AM।');
+      expect(alarmPhrase('Paracetamol', slot, 'onglish'),
+          contains('Osudha samaya heigala'));
+    });
+  });
+
   group('encrypted vault', () {
     test('round-trip hides plaintext and detects tampering', () async {
       final store = MemoryByteStore();

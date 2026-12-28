@@ -138,6 +138,59 @@ class GatewayClient {
 
   Uri _url(String path) => Uri.parse('$_base$path');
 
+  /// One-tap connect (no invite typing): posts device_id to
+  /// /v1/quick-enroll. Gateway must have QUICK_ENROLL=1; otherwise the
+  /// server answers 404 and the caller falls back to invite enroll.
+  Future<void> quickEnroll({required String deviceId}) async {
+    final http.Response res;
+    try {
+      res = await httpClient.post(
+        _url('/v1/quick-enroll'),
+        headers: const {
+          'content-type': 'application/json; charset=utf-8',
+          'accept': 'application/json',
+        },
+        body: jsonEncode({'device_id': deviceId}),
+      ).timeout(enrollTimeout);
+    } on TimeoutException {
+      throw const AiProviderException('network',
+          message: 'Connection timed out');
+    } catch (_) {
+      throw const AiProviderException('network');
+    }
+    if (res.statusCode == 200) {
+      String? token;
+      try {
+        final j = jsonDecode(res.body);
+        if (j is Map && j['token'] is String) token = j['token'] as String;
+      } catch (_) {
+        token = null;
+      }
+      if (token == null || token.isEmpty) {
+        throw const AiProviderException('malformed_output',
+            message: 'Connect reply was not understandable');
+      }
+      await tokenStore.write(token);
+      return;
+    }
+    final retryAfter = int.tryParse(res.headers['retry-after'] ?? '');
+    switch (res.statusCode) {
+      case 404:
+        throw const AiProviderException('quick_disabled');
+      case 401:
+      case 422:
+        throw const AiProviderException('invalid');
+      case 429:
+        throw AiProviderException('rate_limited',
+            retryAfterSeconds: retryAfter);
+      default:
+        if (res.statusCode >= 500) {
+          throw const AiProviderException('ai_unavailable');
+        }
+        throw const AiProviderException('network');
+    }
+  }
+
   Future<void> enroll({required String invite, required String deviceId}) async {
     final http.Response res;
     try {

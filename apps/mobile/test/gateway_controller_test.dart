@@ -5,7 +5,9 @@ import 'package:aushadhi_ai/data/gateway_ai_provider.dart';
 import 'package:aushadhi_ai/data/repository.dart';
 import 'package:aushadhi_ai/data/vault.dart';
 import 'package:aushadhi_ai/domain/mock_ai_provider.dart';
+import 'package:aushadhi_ai/features/chat_screen.dart';
 import 'package:aushadhi_ai/platform/alarm_scheduler.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -153,6 +155,46 @@ String _lastAssistantText(AppController c) {
 }
 
 void main() {
+  testWidgets('chat shows one-tap Connect AI when disconnected (no Settings)',
+      (tester) async {
+    final h = await _gatewayController(
+      handler: (req) async => http.Response('{"ok":true}', 404),
+    );
+    expect(h.controller.gateway, isNotNull);
+    expect(h.controller.connectedAiActive, isFalse);
+    await tester.pumpWidget(MaterialApp(home: ChatScreen(controller: h.controller)));
+    await tester.pumpAndSettle();
+    expect(find.text('Connect AI'), findsOneWidget,
+        reason: 'real users must connect from Chat with one tap');
+  });
+
+  test('quickConnect succeeds via /v1/quick-enroll, no invite needed', () async {
+    var sawQuick = false;
+    final h = await _gatewayController(
+      handler: (req) async {
+        if (req.url.path == '/v1/quick-enroll') {
+          sawQuick = true;
+          return http.Response(
+              jsonEncode({'token': 'tok-quick-1', 'expires_at': 1}), 200);
+        }
+        return http.Response('{"ok":true}', 404);
+      },
+    );
+    expect(await h.controller.quickConnect(), isTrue);
+    expect(sawQuick, isTrue);
+    expect(h.controller.connectedAiActive, isTrue);
+    expect(h.tokenStore.token, 'tok-quick-1');
+  });
+
+  test('quickConnect falls back with honest message when server-disabled', () async {
+    final h = await _gatewayController(
+      handler: (req) async => http.Response('{"error":"not_found"}', 404),
+    );
+    expect(await h.controller.quickConnect(), isFalse);
+    expect(h.controller.connectedAiActive, isFalse);
+    expect(h.controller.gatewayError, contains('Settings'));
+  });
+
   test('init restores connected gateway when a token already exists', () async {
     final h = await _gatewayController(
       initialToken: 'tok-existing',
