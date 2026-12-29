@@ -1034,10 +1034,16 @@ class _Composer extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    // Explicit keyboard inset: the composer must ALWAYS sit above the
+    // IME, on every keyboard/OEM (reviewer P1 overlap report).
+    final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
     return SafeArea(
       top: false,
-      child: Container(
-        margin: const EdgeInsets.fromLTRB(12, 6, 12, 10),
+      bottom: bottomInset <= 0,
+      child: Padding(
+        padding: EdgeInsets.only(bottom: bottomInset),
+        child: Container(
+          margin: const EdgeInsets.fromLTRB(12, 6, 12, 10),
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
         decoration: BoxDecoration(
           color: theme.colorScheme.surface,
@@ -1146,6 +1152,7 @@ class _Composer extends StatelessWidget {
                   ),
           ]),
         ]),
+        ),
       ),
     );
   }

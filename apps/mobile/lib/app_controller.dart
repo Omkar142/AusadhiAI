@@ -1763,10 +1763,11 @@ class AppController extends ChangeNotifier {
         .toSet();
     for (final occ in occurrences) {
       if (occ['intake'] != null) continue;
-      // Never resurrect superseded/cancelled occurrences (duplicate-alarm
-      // root cause: this re-registered every future row on every resume).
+      // Never resurrect superseded/cancelled/quarantined occurrences
+      // (duplicate-alarm root cause + V1.3 finished-med audit).
       if (occ['alarm_status'] == 'cancelled' ||
-          occ['alarm_status'] == 'skipped_past') {
+          occ['alarm_status'] == 'skipped_past' ||
+          occ['alarm_status'] == 'quarantined') {
         continue;
       }
       if (!currentVersionIds.contains(occ['version_id']?.toString())) {
@@ -1835,7 +1836,8 @@ class AppController extends ChangeNotifier {
       all.add(code);
       if (occ['intake'] != null) continue;
       if (occ['alarm_status'] == 'cancelled' ||
-          occ['alarm_status'] == 'skipped_past') {
+          occ['alarm_status'] == 'skipped_past' ||
+          occ['alarm_status'] == 'quarantined') {
         continue;
       }
       if (!currentVersionIds.contains(occ['version_id']?.toString())) {
@@ -1856,6 +1858,7 @@ class AppController extends ChangeNotifier {
       return o['intake'] == null &&
           o['alarm_status'] != 'cancelled' &&
           o['alarm_status'] != 'skipped_past' &&
+          o['alarm_status'] != 'quarantined' &&
           epoch != null &&
           epoch > nowMs;
     }).length;
@@ -1971,5 +1974,77 @@ class AppController extends ChangeNotifier {
       }
     }
     return best;
+  }
+
+  /// Live (confirmed) version only — quarantined/archived/superseded
+  /// versions never count. V1.3 audit: Finished meds showed next
+  /// reminders because display code scanned all occurrences.
+  Map<String, dynamic>? confirmedVersionFor(String medicationId) =>
+      versionFor(medicationId);
+
+  /// Future live occurrences for one medicine (confirmed version,
+  /// unlogged, not cancelled/quarantined). Empty for Finished meds.
+  List<Map<String, dynamic>> upcomingForMedicine(String medicationId) {
+    final live = confirmedVersionFor(medicationId);
+    if (live == null) return const [];
+    final liveId = live['id'].toString();
+    final now = DateTime.now();
+    final list = occurrences.where((o) {
+      if (o['medication_id']?.toString() != medicationId) return false;
+      if (o['version_id']?.toString() != liveId) return false;
+      if (o['intake'] != null) return false;
+      final s = o['alarm_status']?.toString() ?? '';
+      if (s == 'cancelled' || s == 'skipped_past' || s == 'quarantined') {
+        return false;
+      }
+      final at = occurrenceInstant(o);
+      return at != null && at.isAfter(now);
+    }).toList()
+      ..sort((a, b) => (occurrenceInstant(a) ?? now)
+          .compareTo(occurrenceInstant(b) ?? now));
+    return list;
+  }
+
+  /// Near-duplicate medicine names for duplicate warnings. Advisory
+  /// only — the app must NEVER auto-merge or silently rename
+  /// (reviewer P0). Short names (dllo/dolo) need distance ≤2 to
+  /// catch double-letter typos; longer names stay at ≤1...2 by length.
+  List<String> possibleDuplicateMedicines(String name) {
+    final norm = name.trim().toLowerCase();
+    if (norm.length < 3) return const [];
+    final threshold = norm.length <= 5 ? 2 : 2;
+    final out = <String>[];
+    for (final m in medications) {
+      final other = (m['name'] ?? '').toString().trim();
+      if (other.isEmpty) continue;
+      final o = other.toLowerCase();
+      if (o == norm) continue; // exact same name handled by confirm flow
+      if (_editDistance(norm, o) <= threshold) out.add(other);
+    }
+    return out;
+  }
+
+  static int _editDistance(String a, String b) {
+    if (a == b) return 0;
+    final la = a.length, lb = b.length;
+    if ((la - lb).abs() > 2) return 99;
+    // Classic DP Levenshtein (correct for substitution+indel combos
+    // like dllo->dolo = 2, which greedy two-pointer miscounts).
+    var prev = List<int>.generate(lb + 1, (j) => j);
+    for (var i = 1; i <= la; i++) {
+      final cur = List<int>.filled(lb + 1, 0)..[0] = i;
+      for (var j = 1; j <= lb; j++) {
+        final cost = a[i - 1] == b[j - 1] ? 0 : 1;
+        var v = prev[j] + 1; // deletion
+        final ins = cur[j - 1] + 1;
+        if (ins < v) v = ins;
+        final sub = prev[j - 1] + cost;
+        if (sub < v) v = sub;
+        cur[j] = v;
+      }
+      prev = cur;
+    }
+    var edits = prev[lb];
+    return edits;
   }
 }

@@ -530,6 +530,40 @@ void main() {
     });
   });
 
+  group('V1.3 finished/duplicate reconciliation', () {
+    test('confirmedVersionFor excludes quarantined/archived (Finished has no live version)', () async {
+      final alarms = FakeAlarmScheduler();
+      final c = await _controllerWithLegacyNovax(alarms);
+      expect(c.confirmedVersionFor('med-novax'), isNull,
+          reason: 'quarantined version must not count as live');
+      // Seed the reviewer pair (dllo/dolo) as separate meds.
+      final pid = c.activeProfileId!;
+      await c.repo.transact((d) async {
+        for (final e in [
+          {'id': 'med-dllo', 'name': 'dllo'},
+          {'id': 'med-dolo', 'name': 'dolo'},
+        ]) {
+          (d['medications'] as List).add({
+            ...e,
+            'profile_id': pid,
+            'created_at': DateTime.now().toUtc().toIso8601String(),
+          });
+        }
+      });
+      await c.init();
+      expect(c.possibleDuplicateMedicines('dolo'), contains('dllo'),
+          reason: 'near-identical names must be flagged, never merged');
+      expect(c.possibleDuplicateMedicines('paracetamol'), isEmpty);
+    });
+
+    test('upcomingForMedicine excludes quarantined occurrences', () async {
+      final alarms = FakeAlarmScheduler();
+      final c = await _controllerWithLegacyNovax(alarms);
+      expect(c.upcomingForMedicine('med-novax'), isEmpty,
+          reason: 'Finished/quarantined med must show no next reminder');
+    });
+  });
+
   testWidgets('onboarding shows native language names + demo badge',
       (tester) async {
     tester.view.physicalSize = const Size(1080, 2800);

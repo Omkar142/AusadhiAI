@@ -196,6 +196,17 @@ class _MedCard extends StatelessWidget {
                 if (fields?.printedStrength != null)
                   Text(fields!.printedStrength!,
                       style: const TextStyle(color: AppTokens.inkSoft, fontSize: 13.5)),
+                if (c.possibleDuplicateMedicines(name).isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Text(
+                      'Possibly same as: ${c.possibleDuplicateMedicines(name).join(', ')} — please check',
+                      style: const TextStyle(
+                          color: AppTokens.amber,
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w700),
+                    ),
+                  ),
                 if (fields != null)
                   Text(renderReadBack(fields, c.locale).skip(1).take(2).join('\n'),
                       style: const TextStyle(fontSize: 14, height: 1.35)),
@@ -284,13 +295,9 @@ class _MedCard extends StatelessWidget {
 
   String? _nextLabel(AppController c, String medId) {
     final now = DateTime.now();
-    final upcoming = c.occurrences.where((o) {
-      if (o['medication_id'] != medId) return false;
-      final at = c.occurrenceInstant(o);
-      return at != null && at.isAfter(now);
-    }).toList()
-      ..sort((a, b) => (c.occurrenceInstant(a) ?? now)
-          .compareTo(c.occurrenceInstant(b) ?? now));
+    // Live-only: Finished/quarantined meds must never show a next
+    // reminder (V1.3 P0 audit — display bug, now reconciled).
+    final upcoming = c.upcomingForMedicine(medId);
     if (upcoming.isEmpty) return null;
     final o = upcoming.first;
     final at = c.occurrenceInstant(o)!;

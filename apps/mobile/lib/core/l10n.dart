@@ -343,6 +343,26 @@ List<({String label, String send})> quickRepliesForBlocker(
   }
 }
 
+/// Shared UI strings that must follow the user's Roman chat style
+/// too (reviewer: conversation in Roman Odia but Review/Routine in
+/// English). Clinical values stay canonical; only chrome localizes.
+String uiText(String key, String locale) => switch (key) {
+      'reviewTitle' => _style(locale, 'Review before saving',
+          'सहेजने से पहले समीक्षा', 'Save karne se pehle review', 'Save kariba agare review'),
+      'todayRoutine' => _style(locale, 'Today’s routine',
+          'आज का कार्यक्रम', 'Aaj ka routine', 'Aaji routine'),
+      'upNext' => _style(locale, 'Up next', 'आगामी', 'Agli khurak', 'Para khurak'),
+      'upcoming' =>
+        _style(locale, 'Upcoming', 'आगामी', 'Agli khurak', 'Para khurak'),
+      'howToSave' => _style(
+          locale,
+          'How to save:',
+          'सहेजने के लिए:',
+          'Save karne ke liye:',
+          'Save kariba pain:'),
+      _ => key,
+    };
+
 /// Guidance when a printed strength (e.g. "150mg") was typed as the
 /// dose quantity with a tablet/capsule unit. Strength ≠ count: the
 /// user must say how many whole tablets (usually 1), not the mg on

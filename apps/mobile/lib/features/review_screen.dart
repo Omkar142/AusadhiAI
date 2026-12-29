@@ -139,7 +139,7 @@ class _ReviewScreenState extends State<ReviewScreen> {
     final locale = c.locale;
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Review before saving'),
+        title: Text(uiText('reviewTitle', c.locale)),
         actions: const [],
       ),
       body: Column(children: [
@@ -163,8 +163,7 @@ class _ReviewScreenState extends State<ReviewScreen> {
                   child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                            locale == 'hi' ? 'सहेजने के लिए:' : 'How to save:',
+                        Text(uiText('howToSave', locale),
                             style: const TextStyle(
                                 fontWeight: FontWeight.w800, fontSize: 16)),
                         const SizedBox(height: 6),

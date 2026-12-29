@@ -71,7 +71,7 @@ class _RoutineScreenState extends State<RoutineScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Today’s routine'),
+        title: Text(uiText('todayRoutine', c.locale)),
         actions: const [],
       ),
       body: ListView(
@@ -187,7 +187,7 @@ class _RoutineScreenState extends State<RoutineScreen> {
               ]),
             ),
           if (next != null) ...[
-            const SectionHeader('Up next'),
+            SectionHeader(uiText('upNext', c.locale)),
             _OccurrenceCard(
               occ: next,
               medName: _medName(next['medication_id']),

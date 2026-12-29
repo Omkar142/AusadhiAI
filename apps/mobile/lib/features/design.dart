@@ -251,8 +251,10 @@ class WaveformBars extends StatelessWidget {
   }
 }
 
-/// Fallback artwork tile when no medicine photo exists. Clearly decorative —
-/// never resembles real packaging (§3: never invent packaging).
+/// Neutral placeholder when no medicine photo exists. A clean pill
+/// icon + initial on a soft mint tile — deliberately NOT fake
+/// packaging art (§3: never invent packaging; reviewer P1: identical
+/// pixelated images across medicines look broken).
 class MedFallbackArt extends StatelessWidget {
   const MedFallbackArt({super.key, required this.name, this.size = 64});
   final String name;
@@ -264,29 +266,19 @@ class MedFallbackArt extends StatelessWidget {
       width: size,
       height: size,
       decoration: BoxDecoration(
-        gradient: const LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [Color(0xFFDFF2E8), Color(0xFFBFE6D2)],
-        ),
+        color: AppTokens.mint,
         borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: AppTokens.emerald.withValues(alpha: 0.18)),
       ),
-      child: Stack(alignment: Alignment.center, children: [
-        Positioned(
-          right: 6,
-          top: 6,
-          child: Icon(Icons.eco_outlined,
-              size: 12, color: AppTokens.emerald.withValues(alpha: 0.35)),
-        ),
-        Column(mainAxisSize: MainAxisSize.min, children: [
-          Icon(Icons.medication_rounded,
-              size: size * 0.34, color: AppTokens.emeraldDeep.withValues(alpha: 0.7)),
-          Text(initial,
-              style: TextStyle(
-                  fontSize: size * 0.26,
-                  fontWeight: FontWeight.w900,
-                  color: AppTokens.emeraldDeep)),
-        ]),
+      child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+        Icon(Icons.medication_outlined,
+            size: size * 0.32, color: AppTokens.emeraldDeep.withValues(alpha: 0.75)),
+        const SizedBox(height: 2),
+        Text(initial,
+            style: TextStyle(
+                fontSize: size * 0.24,
+                fontWeight: FontWeight.w900,
+                color: AppTokens.emeraldDeep)),
       ]),
     );
   }
