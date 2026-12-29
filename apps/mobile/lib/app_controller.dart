@@ -717,6 +717,20 @@ class AppController extends ChangeNotifier {
 
   Future<void> sendText(String text) async {
     if (activeProfileId == null || text.trim().isEmpty) return;
+    // Spoken "I don't know" in any style ("mu janini", "mujhe nahi
+    // pata", typed or tapped) is a clarification answer, NEVER a
+    // medication instruction: record it, reply in the user's style,
+    // spend zero AI tokens.
+    if (isDontKnowText(text)) {
+      final evId = await _storeTextEvidence(text.trim());
+      final style = replyLocaleWithContinuity(text, locale, _lastReplyStyle);
+      _lastReplyStyle = style;
+      await _appendAssistant(clarifyDoneText(style), 'clarify_done');
+      pendingEvidenceId = evId;
+      await _refreshViews();
+      notifyListeners();
+      return;
+    }
     final evId = await _storeTextEvidence(text.trim());
     await _analyze(text: text.trim(), mediaIds: [evId], evidenceId: evId);
     await _refreshViews();
@@ -1545,11 +1559,10 @@ class AppController extends ChangeNotifier {
 
   /// "I don't know" clarification answer: draft stays a clarifying
   /// reminder only — never a medication reminder (§2 contextual action).
+  /// Reply mirrors the user's last chat style.
   Future<void> noteClarificationUnknown() async {
-    await _appendAssistant(
-        'Noted — that stays as a draft. I’ll remind you to clarify; '
-        'no medication reminder was set. You can complete it anytime in Review.',
-        'clarify_done');
+    final style = _lastReplyStyle ?? locale;
+    await _appendAssistant(clarifyDoneText(style), 'clarify_done');
     await _refreshViews();
     notifyListeners();
   }

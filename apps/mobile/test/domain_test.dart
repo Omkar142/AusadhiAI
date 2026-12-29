@@ -602,6 +602,26 @@ void main() {
     test('unknown blocker yields no chips (typed answer path stays)', () {
       expect(quickRepliesForBlocker('missing:medicine_label', 'en'), isEmpty);
     });
+
+    test('typed dont-know phrases are recognised in every style', () {
+      expect(isDontKnowText('mu janini'), isTrue);
+      expect(isDontKnowText('Mu janini'), isTrue);
+      expect(isDontKnowText('janini'), isTrue);
+      expect(isDontKnowText('mujhe nahi pata'), isTrue);
+      expect(isDontKnowText('Mujhe nahi pata'), isTrue);
+      expect(isDontKnowText('nahi pata'), isTrue);
+      expect(isDontKnowText('मुझे नहीं पता'), isTrue);
+      expect(isDontKnowText('I don’t know'), isTrue);
+      expect(isDontKnowText("I don't know"), isTrue);
+      expect(isDontKnowText('1 tablet'), isFalse);
+      expect(isDontKnowText('Paracetamol khaibi'), isFalse);
+      expect(isDontKnowText('Mu ebe Zorvax neba aucha'), isFalse);
+    });
+
+    test('replyLocaleFor detects janini/nahi pata styles', () {
+      expect(replyLocaleFor('mu janini', 'en'), 'onglish');
+      expect(replyLocaleFor('mujhe nahi pata', 'en'), 'hinglish');
+    });
   });
 
   group('encrypted vault', () {

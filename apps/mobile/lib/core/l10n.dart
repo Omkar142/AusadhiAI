@@ -46,7 +46,46 @@ const _odiaRomanMarkers = [
   'mu', 'ebe', 'aucha', 'heba', 'khaibi', 'neba', 'asuchi', 'kemiti',
   'kete', 'gote', 'basi', 'kale', 'paini', 'dina', 'au', 'hela', 'thare',
 ];
-const _odiaStrong = {'khaibi', 'neba', 'aucha', 'ebe', 'kemiti', 'paini'};
+const _odiaStrong = {
+  'khaibi', 'neba', 'aucha', 'ebe', 'kemiti', 'paini', 'janini',
+};
+
+/// True when the user typed (or tapped) a spoken "I don't know" in
+/// ANY supported style — English, Hinglish, Onglish/Roman Odia, or
+/// Devanagari Hindi. Seniors type like they speak on WhatsApp:
+/// "mu janini", "mujhe nahi pata", "nahi pata". Such answers must
+/// never reach the AI as a medication instruction.
+bool isDontKnowText(String text) {
+  final t = text.trim().toLowerCase().replaceAll('’', "'");
+  if (t.isEmpty) return false;
+  if (t.contains('नहीं पता') || t.contains('नही पता')) return true;
+  const phrases = [
+    "i don't know",
+    'dont know',
+    'do not know',
+    'mu janini',
+    'janini',
+    'mujhe nahi pata',
+    'nahi pata',
+    'nahi jaanta',
+    'nahi jaanti',
+    'pata nahi',
+  ];
+  return phrases.any(t.contains);
+}
+
+/// Localized "noted, stays a draft" reply for a don't-know answer.
+String clarifyDoneText(String locale) => _style(
+      locale,
+      'Noted — that stays as a draft. I’ll remind you to clarify; '
+      'no medication reminder was set. You can complete it anytime in Review.',
+      'ठीक है — यह ड्राफ्ट ही रहेगा। मैं आपको याद दिलाऊंगा कि आप इसे स्पष्ट करें; '
+      'कोई दवा रिमाइंडर सेट नहीं हुआ। आप इसे कभी भी Review में पूरा कर सकते हैं।',
+      'Thik hai — yeh draft hi rahega. Main aapko yaad dilaunga ki aap ise clear karein; '
+      'koi dawa reminder set nahi hua. Aap ise kabhi bhi Review mein pura kar sakte hain.',
+      'Thik achi — eha draft rahithiba. Mu apananku mone paidebi ki apana eha spashta karantu; '
+      'kothi osudha reminder set heinahi. Apana eha kebehele Review re pura kariparibe.',
+    );
 
 /// Chat reply style for a user message: Roman-script Hinglish/Onglish
 /// text gets Roman replies; native-script or plain English keeps the

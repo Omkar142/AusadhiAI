@@ -503,7 +503,9 @@ class _ChatScreenState extends State<ChatScreen> {
                           ? null
                           : () async {
                               setState(() => _busy = true);
-                              await c.sendText('I don’t know');
+                              // Send the localized phrase so tapped and
+                              // typed don't-know answers behave alike.
+                              await c.sendText(replies.last.send);
                               if (mounted) setState(() => _busy = false);
                               _scrollDown();
                             },
