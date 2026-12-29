@@ -32,6 +32,11 @@ String _style(String locale, String en, String hi, String hinglish,
       _ => en,
     };
 
+/// Public alias for widget-level styled strings.
+String styleText(String locale, String en, String hi, String hinglish,
+        String onglish) =>
+    _style(locale, en, hi, hinglish, onglish);
+
 // Word-boundary markers (matched as whole words, never substrings —
 // "kha" inside Odia "khaibi" must not count as Hindi). Strong markers
 // are words that essentially never occur in the other language; one
@@ -520,12 +525,14 @@ String _romanQuestion(String kind, String rest, String locale, String en) {
 }
 
 /// Suffix after a clarification question in chat (mirrors reply style).
+/// Short by design (mockup): the draft/no-reminder reassurance lives
+/// in Review, not repeated in every chat bubble.
 String clarifySuffix(String locale) => _style(
       locale,
-      'Just reply in your own words — or tap “I don’t know”. This stays as a draft until we have it complete; no reminder is set yet.',
-      'बस अपने शब्दों में जवाब दें — या “I don’t know” दबाएं। यह ड्राफ्ट रहेगा जब तक पूरा न हो; अभी कोई रिमाइंडर सेट नहीं है।',
-      'Bas apne shabdon mein jawab dein — ya “I don’t know” dabayein. Yeh draft rahega jab tak pura na ho; abhi koi reminder set nahi hai.',
-      'Kebala apananka shabda re uttara diantu — ki “I don’t know” chhuantu. Eha draft rahithiba jaie paryanta pura na hue; ebe kothi reminder set heinahi.',
+      'Reply in your own words, tap a choice, or tap “I don’t know”.',
+      'अपने शब्दों में जवाब दें, विकल्प चुनें, या “मुझे नहीं पता” दबाएं।',
+      'Apne shabdon mein jawab dein, choice chunein, ya “Mujhe nahi pata” dabayein.',
+      'Apananka shabda re uttara diantu, choice chhuantu, ki “Mu janini” chhuantu.',
     );
 
 /// Intro line before a chat read-back (mirrors reply style).

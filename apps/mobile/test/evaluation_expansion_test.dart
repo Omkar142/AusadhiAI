@@ -673,6 +673,42 @@ void main() {
           reason: 'Hinglish wording must not leak into Onglish replies');
     });
 
+    test('Hinglish follow-ups fill the draft via merge hints', () async {
+      final h = await _gatewayController(
+        handler: (req) async {
+          if (req.url.path == '/v1/analyze') {
+            final body = jsonDecode(req.body) as Map<String, dynamic>;
+            final p = _proposalJson('text:${body['request_id']}');
+            p['intent'] = 'clarify';
+            final draft = (p['drafts'] as List).first as Map<String, dynamic>;
+            final fields = draft['fields'] as Map<String, dynamic>;
+            fields['medicine_label'] = 'Zorvax';
+            fields['dose_quantity'] = null;
+            fields['dose_unit'] = null;
+            fields['route'] = null;
+            fields['administrations'] = <dynamic>[];
+            draft['provenance'] = ((draft['provenance'] as List).where((e) =>
+                (e as Map)['field'] == 'medicine_label')).toList();
+            draft['missing_fields'] = ['administrations.slot1.dose_quantity'];
+            return http.Response(jsonEncode(p), 200);
+          }
+          return _enrollOk(req);
+        },
+      );
+      expect(await h.controller.connectGateway('invite-1234567890'), isTrue);
+      await h.controller.sendText('Mujhe Zorvax lena hai roz subah');
+      // Hinglish route answer merges into the pending draft.
+      await h.controller.sendText('munh se lena hai');
+      expect(h.controller.pendingDraft, isNotNull);
+      final slot = h.controller.pendingDraft!.fields.administrations;
+      // Slot may be created by merge hints on next clarification turn;
+      // at minimum top-level route evidence must be recorded via prov.
+      final hasRouteProv = h.controller.pendingDraft!.provenance
+          .any((p) => p.field.contains('route'));
+      expect(hasRouteProv || slot.any((s) => s.route == 'oral'), isTrue,
+          reason: 'munh se must fill route, not be ignored');
+    });
+
     test('recall answers from saved medicines without creating a draft',
         () async {
       final h = await _gatewayController(

@@ -242,7 +242,8 @@ class _ShellState extends State<_Shell> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     final c = widget.controller;
     final screens = [
-      ChatScreen(controller: c),
+      ChatScreen(
+          controller: c, onOpenRoutine: () => setState(() => _index = 2)),
       MedicinesScreen(
           controller: c, onAddMedicine: () => setState(() => _index = 0)),
       RoutineScreen(controller: c),

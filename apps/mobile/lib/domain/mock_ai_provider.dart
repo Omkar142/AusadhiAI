@@ -73,27 +73,47 @@ class MockAiProvider implements AiProvider {
     }
 
     // Dose administrations: "<qty> tablet(s)/capsule(s) ... at HH:mm" groups.
+    // Adaptive short answers (Hinglish/Onglish/seniors' natural words):
+    // ek/gote/ekta = 1, aadhi = 1/2, do/dui = 2; goli = tablet.
     final timeMatches = RegExp(r'\b([01]\d|2[0-3]):([0-5]\d)\b').allMatches(text).toList();
     final doseMatches = RegExp(
-            r'(\d+(?:\.\d+)?|half|one|two|1/2)\s*(tablets?|capsules?|ml|drops?)\b',
+            r'(\d+(?:\.\d+)?|half|one|two|1/2|1/4|ek|gote|ekta|do|dui|aadhi)\s*(tablets?|capsules?|ml|drops?|goli|goli[s]?|khurak)\b',
             caseSensitive: false)
         .allMatches(text)
         .toList();
+    // Bare count words without unit ("ek goli" already matched above;
+    // a lone "ek" answer to "how much?" means 1 tablet — only when the
+    // whole follow-up is just the count, never mid-sentence guessing).
+    final bareCount = RegExp(r'^\s*(ek|gote|ekta|one|1)\s*$', caseSensitive: false)
+        .firstMatch(lower);
+    final bareHalf = RegExp(r'^\s*(aadhi|half|1/2|½)\s*$', caseSensitive: false)
+        .firstMatch(lower);
+    String normalizeQty(String raw) => switch (raw.trim().toLowerCase()) {
+          'half' || 'aadhi' || '½' => '1/2',
+          'one' || 'ek' || 'gote' || 'ekta' => '1',
+          'two' || 'do' || 'dui' => '2',
+          _ => raw.trim(),
+        };
+    String normalizeUnit(String raw) {
+      final u = raw.trim().toLowerCase();
+      if (u.startsWith('tablet') || u == 'goli' || u == 'golis') return 'tablet';
+      if (u.startsWith('capsule')) return 'capsule';
+      if (u == 'khurak') return 'tablet';
+      return u;
+    }
+
     final admins = <AdministrationSlot>[];
-    final n = doseMatches.isEmpty ? 0 : (timeMatches.isEmpty ? doseMatches.length : doseMatches.length);
+    final n = doseMatches.length;
     for (var i = 0; i < n; i++) {
       final ref = 'slot${i + 1}';
       final dm = doseMatches[i];
-      final qty = dm.group(1)!.toLowerCase() == 'half' ? '1/2' : dm.group(1);
-      final unitQ = dm.group(2)!.toLowerCase();
-      final unitKind = unitQ.startsWith('tablet')
-          ? 'tablet'
-          : unitQ.startsWith('capsule')
-              ? 'capsule'
-              : unitQ;
+      final qty = normalizeQty(dm.group(1)!);
+      final unitKind = normalizeUnit(dm.group(2)!);
       String? alert;
       if (i < timeMatches.length) {
         alert = '${timeMatches[i].group(1)}:${timeMatches[i].group(2)}';
+      } else {
+        alert = _preferredTime(lower);
       }
       final mealRel = _meal(lower);
       admins.add(AdministrationSlot(
@@ -116,6 +136,30 @@ class MockAiProvider implements AiProvider {
       if (_route(lower) == null) missing.add('administrations.$ref.route');
       if (mealRel == MealRelation.unknown) missing.add('administrations.$ref.meal_relation');
     }
+    // Bare short answers ("ek", "aadhi") form one slot without a unit
+    // word — quantity only; unit stays missing for the next question.
+    if (admins.isEmpty && (bareCount != null || bareHalf != null)) {
+      final raw = (bareCount ?? bareHalf)!.group(1)!;
+      final ref = 'slot1';
+      final alert = _preferredTime(lower);
+      admins.add(AdministrationSlot(
+        slotRef: ref,
+        doseQuantity: normalizeQty(raw),
+        doseUnit: null,
+        route: _route(lower),
+        mealRelation: _meal(lower),
+        alertLocalTime: alert,
+        evidenceIds: [ev],
+      ));
+      addProv('administrations.$ref.dose_quantity', raw);
+      if (alert != null) addProv('administrations.$ref.alert_local_time', alert);
+      if (alert == null) missing.add('administrations.$ref.alert_local_time');
+      if (_route(lower) == null) missing.add('administrations.$ref.route');
+      if (_meal(lower) == MealRelation.unknown) {
+        missing.add('administrations.$ref.meal_relation');
+      }
+      missing.add('administrations.$ref.dose_unit');
+    }
     if (admins.isEmpty) missing.add('administrations');
 
     // Recurrence from explicit words only. No interval inference.
@@ -134,7 +178,9 @@ class MockAiProvider implements AiProvider {
     } else if (RegExp(r'once\s+only|one\s+time\s+only|single\s+dose').hasMatch(lower)) {
       recurrence = RecurrenceKind.once;
       addProv('recurrence_kind', 'once only');
-    } else if (RegExp(r'\bdaily\b|every\s+day|twice|once\s+a\s+day').hasMatch(lower)) {
+    } else if (RegExp(
+            r'\bdaily\b|every\s+day|twice|once\s+a\s+day|din\s+mein\s+(ek|do)|dina\s+ku\s+(thare|dui|eka)|roz|pratyeka\s+dina')
+        .hasMatch(lower)) {
       recurrence = RecurrenceKind.daily;
       addProv('recurrence_kind', 'daily');
     } else {
@@ -217,20 +263,31 @@ class MockAiProvider implements AiProvider {
   }
 
   MealRelation _meal(String lower) {
-    if (RegExp(r'before\s+(food|meal|breakfast|lunch|dinner)').hasMatch(lower)) return MealRelation.before;
-    if (RegExp(r'after\s+(food|meal|breakfast|lunch|dinner)').hasMatch(lower)) return MealRelation.after;
-    if (RegExp(r'with\s+(food|meal)').hasMatch(lower)) return MealRelation.withFood;
-    if (RegExp(r'no\s+(food|meal)\s+(instruction|relation)|empty\s+stomach\s+not\s+reported|bina\s+khane').hasMatch(lower)) return MealRelation.explicitNone;
+    if (RegExp(r'before\s+(food|meal|breakfast|lunch|dinner)|khane\s+se\s+pehle|khaiba\s+agare|khai\s+agare').hasMatch(lower)) return MealRelation.before;
+    if (RegExp(r'after\s+(food|meal|breakfast|lunch|dinner)|khane\s+ke\s+baad|khaiba\s+pare|khaiwa\s+pare').hasMatch(lower)) return MealRelation.after;
+    if (RegExp(r'with\s+(food|meal)|khane\s+ke\s+saath|khaiba\s+saathare').hasMatch(lower)) return MealRelation.withFood;
+    if (RegExp(r'no\s+(food|meal)\s+(instruction|relation)|empty\s+stomach\s+not\s+reported|bina\s+khane|khali\s+pet').hasMatch(lower)) return MealRelation.explicitNone;
     return MealRelation.unknown;
   }
 
   String _mealExcerpt(String lower) =>
-      RegExp(r'(before|after|with)\s+(food|meal|breakfast|lunch|dinner)').firstMatch(lower)?.group(0) ?? 'food';
+      RegExp(r'(before|after|with)\s+(food|meal|breakfast|lunch|dinner)')
+              .firstMatch(lower)
+              ?.group(0) ??
+          'food';
+
+  /// Preferred reminder time from natural words only (never invented
+  /// when absent): subah/sakalu/morning = 08:00, raat/raati/night = 20:00.
+  String? _preferredTime(String lower) {
+    if (RegExp(r'\bsubah\b|\bsakalu\b|\bmorning\b').hasMatch(lower)) return '08:00';
+    if (RegExp(r'\braat\b|\braati\b|\bnight\b').hasMatch(lower)) return '20:00';
+    return null;
+  }
 
   String? _route(String lower) {
-    if (RegExp(r'by\s+mouth|\boral\b|मुँह\s*से|मुंह\s*से').hasMatch(lower)) return 'oral';
-    if (RegExp(r'\binjection\b|\bsubcutaneous\b|\bintramuscular\b').hasMatch(lower)) return 'injection';
-    if (RegExp(r'\btopical\b|\bskin\b').hasMatch(lower)) return 'topical';
+    if (RegExp(r'by\s+mouth|\boral\b|मुँह\s*से|मुंह\s*से|munh\s+se|munha\s+ru').hasMatch(lower)) return 'oral';
+    if (RegExp(r'\binjection\b|\bsubcutaneous\b|\bintramuscular\b|inje.?ction').hasMatch(lower)) return 'injection';
+    if (RegExp(r'\btopical\b|\bskin\b|twacha\s+par|twacha\s+upare').hasMatch(lower)) return 'topical';
     return null;
   }
 

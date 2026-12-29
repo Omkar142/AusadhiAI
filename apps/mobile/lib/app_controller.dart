@@ -1109,15 +1109,15 @@ class AppController extends ChangeNotifier {
           'alert_local_time', hhmm);
       slotIdx++;
     }
-    // Food relation.
+    // Food relation (incl. Hinglish/Onglish short answers).
     MealRelation? meal;
-    if (RegExp(r'before\s+(food|meal|breakfast|lunch|dinner|खाने से पहले)').hasMatch(lower)) {
+    if (RegExp(r'before\s+(food|meal|breakfast|lunch|dinner)|खाने से पहले|khane\s+se\s+pehle|khaiba\s+agare').hasMatch(lower)) {
       meal = MealRelation.before;
-    } else if (RegExp(r'after\s+(food|meal|breakfast|lunch|dinner|खाने के बाद)').hasMatch(lower)) {
+    } else if (RegExp(r'after\s+(food|meal|breakfast|lunch|dinner)|खाने के बाद|khane\s+ke\s+baad|khaiba\s+pare').hasMatch(lower)) {
       meal = MealRelation.after;
-    } else if (RegExp(r'with\s+(food|meal)|खाने के साथ').hasMatch(lower)) {
+    } else if (RegExp(r'with\s+(food|meal)|खाने के साथ|khane\s+ke\s+saath|khaiba\s+saathare').hasMatch(lower)) {
       meal = MealRelation.withFood;
-    } else if (RegExp(r'no\s+(food|meal)|bina khane|बिना खाना').hasMatch(lower)) {
+    } else if (RegExp(r'no\s+(food|meal)|bina khane|बिना खाना|khali\s+pet').hasMatch(lower)) {
       meal = MealRelation.explicitNone;
     }
     if (meal != null) {
@@ -1128,43 +1128,90 @@ class AppController extends ChangeNotifier {
         }
       }
     }
-    // Route.
+    // Route (incl. Hinglish/Onglish: munh se / munha ru / twacha par).
     String? route;
-    if (RegExp(r'by\s+mouth|oral|मुँह|मुंह').hasMatch(lower)) {
+    if (RegExp(r'by\s+mouth|oral|मुँह|मुंह|munh\s+se|munha\s+ru').hasMatch(lower)) {
       route = 'oral';
-    } else if (RegExp(r'injection').hasMatch(lower)) {
+    } else if (RegExp(r'injection|inje.?ction').hasMatch(lower)) {
       route = 'injection';
-    } else if (RegExp(r'topical|on the skin|त्वचा').hasMatch(lower)) {
+    } else if (RegExp(r'topical|on the skin|त्वचा|twacha\s+par|twacha\s+upare').hasMatch(lower)) {
       route = 'topical';
     }
     if (route != null) {
-      for (var i = 0; i < slots.length; i++) {
-        if ((slots[i].route ?? '').isEmpty) {
-          updateSlot(i, slots[i].copyWith(route: route), 'route', route);
+      if (slots.isEmpty) {
+        // No slot yet (first clarification): record route at top level
+        // with provenance instead of dropping the answer silently.
+        fields = fields.copyWith(route: route);
+        setProv('route', route);
+      } else {
+        for (var i = 0; i < slots.length; i++) {
+          if ((slots[i].route ?? '').isEmpty) {
+            updateSlot(i, slots[i].copyWith(route: route), 'route', route);
+          }
         }
       }
     }
-    // Dose quantity + unit for slots missing either.
-    final doseM = RegExp(r'(\d+(?:\.\d+)?|half|one|two|1/2)\s*(tablets?|capsules?|ml|drops?)\b',
+    // Dose quantity + unit for slots missing either (incl. Hinglish/
+    // Onglish words: ek/gote = 1, do/dui = 2, aadhi = 1/2, goli = tablet).
+    final doseM = RegExp(
+            r'(\d+(?:\.\d+)?|half|one|two|1/2|1/4|ek|gote|ekta|do|dui|aadhi)\s*(tablets?|capsules?|ml|drops?|goli|golis|khurak)\b',
             caseSensitive: false)
         .firstMatch(answerText);
+    String normQty(String raw) => switch (raw.trim().toLowerCase()) {
+          'half' || 'aadhi' || '½' => '1/2',
+          'one' || 'ek' || 'gote' || 'ekta' => '1',
+          'two' || 'do' || 'dui' => '2',
+          _ => raw.trim(),
+        };
+    String normUnit(String raw) {
+      final u = raw.trim().toLowerCase();
+      if (u.startsWith('tablet') || u == 'goli' || u == 'golis' || u == 'khurak') return 'tablet';
+      if (u.startsWith('capsule')) return 'capsule';
+      return u;
+    }
+
     if (doseM != null) {
       for (var i = 0; i < slots.length; i++) {
         if ((slots[i].doseQuantity ?? '').isEmpty ||
             (slots[i].doseUnit ?? '').isEmpty) {
-          final qty = doseM.group(1)!.toLowerCase() == 'half' ? '1/2' : doseM.group(1);
-          final unitRaw = doseM.group(2)!.toLowerCase();
-          final unit = unitRaw.startsWith('tablet')
-              ? 'tablet'
-              : unitRaw.startsWith('capsule')
-                  ? 'capsule'
-                  : unitRaw;
           updateSlot(
               i,
-              slots[i].copyWith(doseQuantity: qty, doseUnit: unit),
+              slots[i].copyWith(
+                  doseQuantity: normQty(doseM.group(1)!),
+                  doseUnit: normUnit(doseM.group(2)!)),
               'dose_quantity',
               doseM.group(0)!);
           setProv('administrations.${slots[i].slotRef}.dose_unit', doseM.group(0)!);
+          break;
+        }
+      }
+    } else {
+      // Bare count answer ("ek", "aadhi") fills quantity only.
+      final bare = RegExp(r'^\s*(ek|gote|ekta|one|two|do|dui|aadhi|half|1/2|1/4)\s*$',
+              caseSensitive: false)
+          .firstMatch(lower);
+      if (bare != null) {
+        for (var i = 0; i < slots.length; i++) {
+          if ((slots[i].doseQuantity ?? '').isEmpty) {
+            updateSlot(i, slots[i].copyWith(doseQuantity: normQty(bare.group(1)!)),
+                'dose_quantity', bare.group(1)!);
+            break;
+          }
+        }
+      }
+    }
+    // Preferred-time words fill alert time when still missing.
+    String? prefTime;
+    if (RegExp(r'\bsubah\b|\bsakalu\b|\bmorning\b').hasMatch(lower)) {
+      prefTime = '08:00';
+    } else if (RegExp(r'\braat\b|\braati\b|\bnight\b').hasMatch(lower)) {
+      prefTime = '20:00';
+    }
+    if (prefTime != null) {
+      for (var i = 0; i < slots.length; i++) {
+        if (slots[i].alertLocalTime == null) {
+          updateSlot(i, slots[i].copyWith(alertLocalTime: prefTime),
+              'alert_local_time', prefTime);
           break;
         }
       }
@@ -1184,7 +1231,9 @@ class AppController extends ChangeNotifier {
           weekdays: foundDays, recurrence: RecurrenceKind.weekdays);
       setProv('weekdays', foundDays.join(','));
       setProv('recurrence_kind', 'weekdays');
-    } else if (RegExp(r'every\s+day|daily|रोज़|रोज').hasMatch(lower) &&
+    } else if (RegExp(
+            r'every\s+day|daily|रोज़|रोज|din\s+mein\s+(ek|do)|dina\s+ku\s+(thare|dui|eka)|roz|pratyeka\s+dina|once\s+a\s+day|twice')
+        .hasMatch(lower) &&
         fields.recurrence == RecurrenceKind.unknown) {
       fields = fields.copyWith(recurrence: RecurrenceKind.daily);
       setProv('recurrence_kind', 'daily');

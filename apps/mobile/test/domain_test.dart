@@ -116,6 +116,50 @@ void main() {
       expect(badResult.canConfirm, isFalse);
     });
 
+    test('mock understands Hinglish/Onglish short answers (adaptive chat)', () async {
+      const provider = MockAiProvider();
+      Future<Proposal> ask(String text) => provider.analyze(AnalyzeRequest(
+            requestId: 'rx',
+            draftRevision: 1,
+            evidenceSnapshotId: 'snapx',
+            localeHint: 'en',
+            text: text,
+            mediaEvidenceIds: const ['evx'],
+          ));
+
+      // Hinglish: "ek goli subah khane ke baad, raat ko bhi"
+      var p = await ask('ek goli subah khane ke baad');
+      expect(p.drafts.first.fields.administrations, isNotEmpty,
+          reason: 'ek goli must form a dose slot');
+      expect(p.drafts.first.fields.administrations.first.doseQuantity, '1');
+      expect(p.drafts.first.fields.administrations.first.doseUnit, 'tablet');
+      expect(p.drafts.first.fields.administrations.first.mealRelation,
+          MealRelation.after);
+      expect(p.drafts.first.fields.administrations.first.alertLocalTime,
+          '08:00',
+          reason: 'subah = morning reminder preference');
+
+      // Hinglish route/frequency words (standalone mock has no slot;
+      // route lands via merge hints — exercised in controller tests).
+      // Frequency words do map at top level:
+      p = await ask('din mein do baar lena hai');
+      expect(p.drafts.first.fields.recurrence, RecurrenceKind.daily);
+
+      // Onglish: "gote goli khaiba pare, raati"
+      p = await ask('gote goli khaiba pare raati');
+      expect(p.drafts.first.fields.administrations, isNotEmpty);
+      expect(p.drafts.first.fields.administrations.first.doseQuantity, '1');
+      expect(p.drafts.first.fields.administrations.first.mealRelation,
+          MealRelation.after);
+      expect(p.drafts.first.fields.administrations.first.alertLocalTime,
+          '20:00',
+          reason: 'raati = night reminder preference');
+
+      // Onglish frequency
+      p = await ask('dina ku dui thara');
+      expect(p.drafts.first.fields.recurrence, RecurrenceKind.daily);
+    });
+
     test('urgent intent never yields a draft', () async {
       const provider = MockAiProvider();
       final p = await provider.analyze(const AnalyzeRequest(

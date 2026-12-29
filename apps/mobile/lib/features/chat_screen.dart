@@ -19,8 +19,10 @@ const _demoText =
     'Metformin 500 mg, 1 tablet by mouth with food at 08:00, 1 tablet by mouth with food at 19:00, twice a day, daily, from 2026-12-16 for 5 days';
 
 class ChatScreen extends StatefulWidget {
-  const ChatScreen({super.key, required this.controller});
+  const ChatScreen({super.key, required this.controller, this.onOpenRoutine});
   final AppController controller;
+  /// Shell callback: tapping the Today card opens Routine (index 2).
+  final VoidCallback? onOpenRoutine;
   @override
   State<ChatScreen> createState() => _ChatScreenState();
 }
@@ -43,12 +45,19 @@ class _ChatScreenState extends State<ChatScreen> {
   void initState() {
     super.initState();
     // Returning users (mostly seniors) must land on the latest message,
-    // not the top of old history.
+    // not the top of old history. Schedule a correction after layout
+    // settles (tall cards grow the extent during the first frames).
     if (widget.controller.messages.isNotEmpty) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (_scroll.hasClients) {
-          _scroll.jumpTo(_scroll.position.maxScrollExtent);
+        void settle() {
+          if (_scroll.hasClients &&
+              _scroll.position.pixels < _scroll.position.maxScrollExtent) {
+            _scroll.jumpTo(_scroll.position.maxScrollExtent);
+          }
         }
+
+        settle();
+        WidgetsBinding.instance.addPostFrameCallback((_) => settle());
       });
     }
   }
@@ -312,10 +321,19 @@ class _ChatScreenState extends State<ChatScreen> {
               (next['alert_local_time'] ?? next['alert_time'])?.toString());
           final done = today.where((o) => o['intake'] == 'taken').length;
           final total = today.length;
+          // Attention = unlogged doses already due (past or due-now).
+          final needsAttention = today.where((o) {
+            if (o['intake'] != null) return false;
+            final at = c.occurrenceInstant(o);
+            return at != null && !at.isAfter(now.add(const Duration(minutes: 15)));
+          }).length;
           return Padding(
             padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
             child: Card(
-              child: Padding(
+              child: InkWell(
+                borderRadius: BorderRadius.circular(24),
+                onTap: widget.onOpenRoutine,
+                child: Padding(
                   padding: const EdgeInsets.all(14),
                   child: Row(children: [
                     const Icon(Icons.alarm_on_outlined,
@@ -334,19 +352,31 @@ class _ChatScreenState extends State<ChatScreen> {
                                   fontWeight: FontWeight.w700,
                                   color: AppTokens.inkSoft),
                             ),
-                            Text(
-                              locale == 'hi'
-                                  ? 'अगली खुराक: $medName — $when'
-                                  : 'Next dose: $medName at $when',
-                              style: const TextStyle(
-                                  fontSize: 17, fontWeight: FontWeight.w900),
-                            ),
+                            if (needsAttention > 0)
+                              Text(
+                                locale == 'hi'
+                                    ? '$needsAttention खुराक पर ध्यान चाहिए'
+                                    : '$needsAttention dose${needsAttention == 1 ? '' : 's'} need${needsAttention == 1 ? 's' : ''} your attention',
+                                style: const TextStyle(
+                                    fontSize: 17,
+                                    fontWeight: FontWeight.w900,
+                                    color: AppTokens.amber),
+                              )
+                            else
+                              Text(
+                                locale == 'hi'
+                                    ? 'अगली खुराक: $medName — $when'
+                                    : 'Next dose: $medName at $when',
+                                style: const TextStyle(
+                                    fontSize: 17, fontWeight: FontWeight.w900),
+                              ),
                           ]),
                     ),
                     const Icon(Icons.chevron_right_rounded,
                         color: AppTokens.inkSoft),
                   ]),
                 ),
+              ),
             ),
           );
         }),
@@ -390,6 +420,9 @@ class _ChatScreenState extends State<ChatScreen> {
                       msg: msgs[i],
                       showRetry: isLatestError,
                       showQuickReplies: isLatestClarify,
+                      showCapturePrompt: isLatestClarify,
+                      onCapturePhoto: () => _pickPhoto(ImageSource.camera),
+                      onCaptureVoice: _toggleRecord,
                       onQuickReply: (send) async {
                         setState(() => _busy = true);
                         await c.sendText(send);
@@ -670,6 +703,9 @@ class _Bubble extends StatelessWidget {
     this.showRetry = true,
     this.showQuickReplies = false,
     this.onQuickReply,
+    this.showCapturePrompt = false,
+    this.onCapturePhoto,
+    this.onCaptureVoice,
   });
   final Map<String, dynamic> msg;
   final AppController controller;
@@ -677,6 +713,9 @@ class _Bubble extends StatelessWidget {
   final bool showRetry;
   final bool showQuickReplies;
   final void Function(String send)? onQuickReply;
+  final bool showCapturePrompt;
+  final VoidCallback? onCapturePhoto;
+  final VoidCallback? onCaptureVoice;
 
   @override
   Widget build(BuildContext context) {
@@ -747,9 +786,63 @@ class _Bubble extends StatelessWidget {
               kind == 'clarify' &&
               controller.pendingDraft != null) ...[
             const SizedBox(height: 12),
-            // Keep the bubble itself calm: one quiet path into the
-            // detailed Review. Quick answers live in the dedicated
-            // large reply row above the composer, not inside this card.
+            // Mockup capture prompt (latest clarify only): big Photo /
+            // Voice choices + quiet Review path. Quick answers live in
+            // the dedicated row above the composer.
+            if (showCapturePrompt) ...[
+              Container(
+                key: const ValueKey('capture-prompt-card'),
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: AppTokens.mintSoft,
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(
+                      color: AppTokens.emerald.withValues(alpha: 0.16)),
+                ),
+                child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        styleText(controller.locale,
+                            'You can also send a photo of the strip or a voice note.',
+                            'आप स्ट्रिप की फोटो या वॉयस नोट भी भेज सकते हैं।',
+                            'Aap strip ki photo ya voice note bhi bhej sakte hain.',
+                            'Apana strip ra photo ki voice note pathai paribe.'),
+                        style: TextStyle(
+                            fontSize: 14.5,
+                            height: 1.4,
+                            color: AppTokens.inkSoft),
+                      ),
+                      const SizedBox(height: 12),
+                      Row(children: [
+                        Expanded(
+                          child: SizedBox(
+                            height: 64,
+                            child: OutlinedButton.icon(
+                              onPressed: onCapturePhoto,
+                              icon: const Icon(Icons.photo_camera_outlined),
+                              label: const Text('Photo',
+                                  style: TextStyle(fontSize: 17)),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: SizedBox(
+                            height: 64,
+                            child: OutlinedButton.icon(
+                              onPressed: onCaptureVoice,
+                              icon: const Icon(Icons.mic_none_rounded),
+                              label: const Text('Voice',
+                                  style: TextStyle(fontSize: 17)),
+                            ),
+                          ),
+                        ),
+                      ]),
+                    ]),
+              ),
+              const SizedBox(height: 8),
+            ],
             Align(
               alignment: Alignment.centerLeft,
               child: TextButton.icon(
