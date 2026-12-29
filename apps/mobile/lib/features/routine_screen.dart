@@ -312,12 +312,18 @@ class _OccurrenceCard extends StatelessWidget {
               Text(formatTime12h(occ['alert_time']?.toString()),
                   style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 16)),
               Text(
-                  isPast
-                      ? 'Missed — was due ${formatTime12h(occ['alert_time']?.toString())}'
-                      : 'Upcoming',
+                  logged != null
+                      ? (logged == 'taken' ? 'Taken' : 'Not taken')
+                      : isPast
+                          ? (loggable
+                              ? 'Due now'
+                              : 'Was due ${formatTime12h(occ['alert_time']?.toString())}')
+                          : 'Upcoming',
                   style: TextStyle(
                       fontSize: 12,
-                      color: isPast ? AppTokens.inkSoft : AppTokens.emerald,
+                      color: isPast
+                          ? (loggable ? AppTokens.amber : AppTokens.inkSoft)
+                          : AppTokens.emerald,
                       fontWeight: FontWeight.w700)),
             ]),
           ]),

@@ -1495,8 +1495,10 @@ class AppController extends ChangeNotifier {
           requestCode: code,
           occurrenceKey: op['occurrence_key'].toString(),
           epochMillis: epoch,
-          title: medName,
-          body: 'Reminder from your saved instructions. Open Aushadhi AI to log.',
+          // Lock-screen privacy: generic title/body (name stays in-app
+          // and in the spoken tone only).
+          title: alarmNotificationTitle(medName),
+          body: alarmNotificationBody(medName, locale),
           soundPath: toneBySlot[slotRef],
         ));
         scheduled = ok;
@@ -1770,8 +1772,8 @@ class AppController extends ChangeNotifier {
         requestCode: code,
         occurrenceKey: occ['occurrence_key'].toString(),
         epochMillis: epoch,
-        title: medName,
-        body: 'Reminder from your saved instructions. Open Aushadhi AI to log.',
+        title: alarmNotificationTitle(medName),
+        body: alarmNotificationBody(medName, locale),
       ));
       if (ok) changed = true;
     }
@@ -1922,11 +1924,32 @@ class AppController extends ChangeNotifier {
 
   List<Map<String, dynamic>> get todaysOccurrences {
     final today = fmtDate(DateTime.now());
-    return occurrences
-        .where((o) => o['local_date'] == today)
-        .toList()
-      ..sort((a, b) =>
-          (a['alert_time'] ?? '').compareTo(b['alert_time'] ?? ''));
+    // Routine shows LIVE doses only: quarantined (unsafe legacy) and
+    // cancelled/skipped rows are history, never actionable today.
+    // (Audit: duplicate Novax cards came from superseded versions
+    // whose occurrences stayed listed with active buttons.)
+    final seenKeys = <String>{};
+    final live = occurrences.where((o) {
+      if (o['local_date'] != today) return false;
+      final status = o['alarm_status']?.toString() ?? '';
+      if (status == 'quarantined' || status == 'cancelled') return false;
+      final vid = o['version_id']?.toString() ?? '';
+      final vStatus = versions
+          .where((v) => v['id'].toString() == vid)
+          .map((v) => v['status']?.toString() ?? '')
+          .firstOrNull;
+      if (vStatus != null && vStatus != 'confirmed') return false;
+      // Dedupe identical (medication, time) from split drains.
+      final dedupeKey =
+          '${o['medication_id']}|${o['alert_local_time'] ?? o['alert_time'] ?? ''}';
+      if (!seenKeys.add(dedupeKey)) return false;
+      return true;
+    }).toList();
+    live.sort((a, b) =>
+        (a['alert_local_time'] ?? a['alert_time'] ?? '')
+            .toString()
+            .compareTo((b['alert_local_time'] ?? b['alert_time'] ?? '').toString()));
+    return live;
   }
 
   Map<String, dynamic>? versionFor(String medicationId) {

@@ -666,6 +666,19 @@ String alarmPhrase(String medName, AdministrationSlot slot, String locale) {
   );
 }
 
+/// Generic lock-screen notification wording. The medicine name never
+/// appears in the notification title/body by default (privacy on the
+/// lock screen); details live inside the app and in the spoken tone.
+String alarmNotificationTitle(String medName) => 'Medicine reminder';
+
+String alarmNotificationBody(String medName, String locale) => _style(
+      locale,
+      'Time for your medicine. Open Aushadhi AI to log.',
+      'दवा का समय हुआ। लॉग करने के लिए Aushadhi AI खोलें।',
+      'Dawa ka time ho gaya. Log karne ke liye Aushadhi AI kholein.',
+      'Osudha samaya heigala. Log kariba pain Aushadhi AI kholantu.',
+    );
+
 /// Complete dose line — fixes truncated "1 tablet · with" (§4/§8).
 String doseSummary(String? qty, String? unit, String? route, String? mealJson,
     String locale) {

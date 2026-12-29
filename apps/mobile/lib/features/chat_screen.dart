@@ -295,6 +295,64 @@ class _ChatScreenState extends State<ChatScreen> {
               ),
             ),
           ),
+        // Today / next-dose card: seniors must see "what's next"
+        // without switching tabs. Live occurrences only.
+        Builder(builder: (context) {
+          final today = c.todaysOccurrences;
+          if (today.isEmpty) return const SizedBox.shrink();
+          final now = DateTime.now();
+          final sorted = [...today]
+            ..sort((a, b) => (c.occurrenceInstant(a) ?? now)
+                .compareTo(c.occurrenceInstant(b) ?? now));
+          final next = sorted.firstWhere(
+              (o) => c.occurrenceInstant(o)?.isAfter(now) ?? false,
+              orElse: () => sorted.last);
+          final medName = c.medications
+              .firstWhere((m) => m['id'] == next['medication_id'],
+                  orElse: () => {'name': 'Medicine'})['name']
+              .toString();
+          final when = formatTime12h(
+              (next['alert_local_time'] ?? next['alert_time'])?.toString());
+          final done = today.where((o) => o['intake'] == 'taken').length;
+          final total = today.length;
+          return Padding(
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+            child: Card(
+              child: Padding(
+                  padding: const EdgeInsets.all(14),
+                  child: Row(children: [
+                    const Icon(Icons.alarm_on_outlined,
+                        color: AppTokens.emerald, size: 28),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              locale == 'hi'
+                                  ? 'आज की दवाइयां: $done/$total ली गईं'
+                                  : 'Today: $done of $total taken',
+                              style: const TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w700,
+                                  color: AppTokens.inkSoft),
+                            ),
+                            Text(
+                              locale == 'hi'
+                                  ? 'अगली खुराक: $medName — $when'
+                                  : 'Next dose: $medName at $when',
+                              style: const TextStyle(
+                                  fontSize: 17, fontWeight: FontWeight.w900),
+                            ),
+                          ]),
+                    ),
+                    const Icon(Icons.chevron_right_rounded,
+                        color: AppTokens.inkSoft),
+                  ]),
+                ),
+            ),
+          );
+        }),
         Expanded(
           child: msgs.isEmpty
               ? _Welcome(
