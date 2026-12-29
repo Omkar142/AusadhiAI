@@ -514,6 +514,86 @@ void main() {
         reason: 'quantity preset tap must set the fraction without typing');
   });
 
+  testWidgets('clarification renders as calm question + large quick replies',
+      (tester) async {
+    final c = await _controller(FakeAlarmScheduler());
+    await c.completeOnboarding('Test User', 'en');
+    await c.sendText('Metformin 500 mg daily');
+    final ev = c.pendingEvidenceId!;
+    FieldProvenance prov(String field) => FieldProvenance(
+          field: field,
+          evidenceId: ev,
+          sourceKind: 'patient_report',
+          excerpt: 'x',
+          certainty: 'clear',
+        );
+    c.updatePendingDraft(ProposalDraft(
+      fields: DraftFields(
+        medicineLabel: 'Metformin',
+        printedStrength: '500 mg',
+        recurrence: RecurrenceKind.daily,
+        startDate: '2026-12-22',
+        endDate: '2026-12-29',
+        administrations: [
+          AdministrationSlot(
+            slotRef: 'slot1',
+            doseUnit: 'tablet',
+            route: 'oral',
+            mealRelation: MealRelation.withFood,
+            alertLocalTime: '08:00',
+            evidenceIds: [ev],
+          ),
+        ],
+      ),
+      provenance: [
+        prov('medicine_label'),
+        prov('printed_strength'),
+        prov('recurrence_kind'),
+        prov('start_date'),
+        prov('end_date'),
+        prov('administrations.slot1.dose_unit'),
+        prov('administrations.slot1.route'),
+        prov('administrations.slot1.alert_local_time'),
+        prov('administrations.slot1.meal_relation'),
+      ],
+      identityStatus: 'patient_reported',
+      missingFields: const [],
+      conflicts: const [],
+    ));
+    expect(c.pendingBlockers, contains('missing:administrations.slot1.dose_quantity'));
+
+    await tester.pumpWidget(MaterialApp(home: ChatScreen(controller: c)));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('chat-app-name')), findsOneWidget);
+    expect(find.text('Aushadhi AI'), findsWidgets);
+    expect(find.text('Your medicine companion'), findsOneWidget);
+    expect(find.textContaining('Good morning'), findsNothing);
+    expect(find.textContaining('Hello'), findsNothing);
+
+    // The question stays in a plain assistant bubble and the action
+    // choices are outside that bubble: large, tappable, senior-first.
+    expect(find.byKey(const ValueKey('quick-replies-row')), findsOneWidget);
+    expect(find.text('½ tablet'), findsOneWidget);
+    expect(find.text('1 tablet'), findsWidgets);
+    expect(find.text('2 tablets'), findsOneWidget);
+    expect(find.text('I don’t know'), findsWidgets);
+    expect(find.text('Review & complete'), findsOneWidget);
+
+    final quickRow =
+        tester.getRect(find.byKey(const ValueKey('quick-replies-row')));
+    expect(quickRow.height, greaterThanOrEqualTo(48));
+    final bubble =
+        tester.getRect(find.textContaining('Just reply in your own words'));
+    expect(quickRow.top, greaterThanOrEqualTo(bubble.bottom - 1),
+        reason: 'quick replies must sit below the question bubble, '
+            'not fused inside it');
+
+    await tester.tap(find.text('1 tablet'));
+    await tester.pumpAndSettle();
+    expect(c.messages.any((m) => m['text'] == '1 tablet'), isTrue);
+  });
+
   testWidgets('composer offers frictionless local recording (big stop bar)',
       (tester) async {
     final c = await _controller(FakeAlarmScheduler());

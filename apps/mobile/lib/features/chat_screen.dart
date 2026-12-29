@@ -224,13 +224,6 @@ class _ChatScreenState extends State<ChatScreen> {
   Widget build(BuildContext context) {
     final locale = c.locale;
     final msgs = c.messages;
-    final rawName = c.profiles
-        .firstWhere((p) => p['id'] == c.activeProfileId,
-            orElse: () => {'name': ''})['name']
-        .toString()
-        .trim();
-    final profileName =
-        (rawName.isEmpty || rawName == 'Me' || rawName == 'मुझे') ? '' : rawName;
     return Scaffold(
       // Keyboard must push the composer up, never cover it (P1 review).
       resizeToAvoidBottomInset: true,
@@ -239,13 +232,17 @@ class _ChatScreenState extends State<ChatScreen> {
           const BrandMark(size: 38),
           const SizedBox(width: 10),
           Expanded(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(profileName.isEmpty ? _greeting : '$_greeting, $profileName',
-                  style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
-                  overflow: TextOverflow.ellipsis),
-              const Text('Your medicine companion',
-                  style: TextStyle(fontSize: 13, color: AppTokens.inkSoft)),
-            ]),
+            child: Column(
+                key: const ValueKey('chat-app-name'),
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('Aushadhi AI',
+                      style:
+                          TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+                      overflow: TextOverflow.ellipsis),
+                  const Text('Your medicine companion',
+                      style: TextStyle(fontSize: 13, color: AppTokens.inkSoft)),
+                ]),
           ),
           MockBadge(connected: c.connectedAiActive, locale: c.locale),
         ]),
@@ -458,6 +455,67 @@ class _ChatScreenState extends State<ChatScreen> {
               ),
             ),
           ),
+        if (c.pendingDraft != null &&
+            !_recording &&
+            c.pendingBlockers.isNotEmpty) ...[
+          Builder(builder: (context) {
+            List<({String label, String send})> replies = const [];
+            for (final blocker in c.pendingBlockers) {
+              replies = quickRepliesForBlocker(blocker, c.locale);
+              if (replies.isNotEmpty) break;
+            }
+            if (replies.isEmpty) return const SizedBox.shrink();
+            return Padding(
+              key: const ValueKey('quick-replies-row'),
+              padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Wrap(
+                    spacing: 10,
+                    runSpacing: 10,
+                    children: [
+                      for (final chip in replies.take(3))
+                        SizedBox(
+                          height: 56,
+                          child: ActionChip(
+                            label: Text(chip.label,
+                                style: const TextStyle(fontSize: 17)),
+                            onPressed: _busy
+                                ? null
+                                : () async {
+                                    setState(() => _busy = true);
+                                    await c.sendText(chip.send);
+                                    if (mounted) {
+                                      setState(() => _busy = false);
+                                    }
+                                    _scrollDown();
+                                  },
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  SizedBox(
+                    height: 56,
+                    child: OutlinedButton(
+                      onPressed: _busy
+                          ? null
+                          : () async {
+                              setState(() => _busy = true);
+                              await c.sendText('I don’t know');
+                              if (mounted) setState(() => _busy = false);
+                              _scrollDown();
+                            },
+                      child: Text(replies.last.label,
+                          style: const TextStyle(fontSize: 17)),
+                    ),
+                  ),
+                ],
+              ),
+            );
+          }),
+        ],
         if (c.pendingDraft != null && !_recording)
           const Padding(
             padding: EdgeInsets.only(bottom: 2),
@@ -686,40 +744,22 @@ class _Bubble extends StatelessWidget {
           if (!isUser &&
               kind == 'clarify' &&
               controller.pendingDraft != null) ...[
-            const SizedBox(height: 8),
-            // In-chat quick replies for the CURRENT blocker (latest
-            // bubble only): one tap answers, no form, no typing.
-            if (showQuickReplies &&
-                onQuickReply != null &&
-                controller.pendingBlockers.isNotEmpty &&
-                quickRepliesForBlocker(
-                        controller.pendingBlockers.first, controller.locale)
-                    .isNotEmpty) ...[
-              Wrap(spacing: 8, runSpacing: 8, children: [
-                for (final chip in quickRepliesForBlocker(
-                    controller.pendingBlockers.first, controller.locale))
-                  ActionChip(
-                    label:
-                        Text(chip.label, style: const TextStyle(fontSize: 16)),
-                    onPressed: () => onQuickReply!(chip.send),
-                  ),
-              ]),
-              const SizedBox(height: 8),
-            ],
-            Wrap(spacing: 8, children: [
-              FilledButton.tonalIcon(
+            const SizedBox(height: 12),
+            // Keep the bubble itself calm: one quiet path into the
+            // detailed Review. Quick answers live in the dedicated
+            // large reply row above the composer, not inside this card.
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
                 onPressed: onOpenReview,
                 icon: const Icon(Icons.fact_check_outlined),
                 label: const Text('Review & complete'),
-                style: FilledButton.styleFrom(minimumSize: const Size(48, 48)),
+                style: TextButton.styleFrom(
+                  minimumSize: const Size(48, 48),
+                  foregroundColor: AppTokens.emeraldDeep,
+                ),
               ),
-              OutlinedButton.icon(
-                onPressed: onUnknown,
-                icon: const Icon(Icons.help_outline),
-                label: const Text('I don’t know'),
-                style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48)),
-              ),
-            ]),
+            ),
           ],
           if (!isUser && kind == 'error' && showRetry)
             Padding(
@@ -765,23 +805,22 @@ class _ConfirmCard extends StatelessWidget {
         ),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Row(children: [
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-              decoration: BoxDecoration(
-                  color: AppTokens.mint, borderRadius: BorderRadius.circular(16)),
-              child: Text(locale == 'hi' ? 'पुष्टि करें' : 'YOUR CONFIRMATION',
-                  style: const TextStyle(
-                      fontSize: 11.5, fontWeight: FontWeight.w800, color: AppTokens.emeraldDeep, letterSpacing: 0.6)),
-            ),
+            Text(locale == 'hi' ? 'कृपया जांचें' : 'Please check',
+                style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w800,
+                    color: AppTokens.emeraldDeep,
+                    letterSpacing: 0.4)),
             const Spacer(),
-            TextButton.icon(
+            IconButton(
               onPressed: onListen,
-              icon: const Icon(Icons.volume_up_outlined, color: AppTokens.emerald),
-              label: const Text('Listen'),
-              style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+              tooltip: locale == 'hi' ? 'सुनें' : 'Listen',
+              icon: const Icon(Icons.volume_up_outlined,
+                  color: AppTokens.emerald),
+              constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
             ),
           ]),
-          const SizedBox(height: 8),
+          const SizedBox(height: 4),
           Text(f.medicineLabel ?? 'Medicine',
               style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900)),
           if (f.printedStrength != null)
