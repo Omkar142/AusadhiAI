@@ -7,7 +7,11 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.media.AudioAttributes
+import android.media.RingtoneManager
 import android.os.Build
+import android.util.Log
+import androidx.core.content.FileProvider
 
 class AlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -36,14 +40,24 @@ class AlarmReceiver : BroadcastReceiver() {
         // so a due dose is actually noticed (v1 DEFAULT channel persisted by
         // the system cannot be upgraded in place). v3 carries the
         // preferred-language spoken phrase as its sound when present;
-        // missing/unreadable files fall back to the bell (v2).
+        // missing/unreadable files fall back to the bell (v2). Internal
+        // file:// URIs are blocked for other processes — tones must go
+        // through FileProvider content:// (the silent-alarm root cause).
         val spokenUri = soundPath?.let { p ->
             try {
                 val f = java.io.File(p)
-                if (f.exists() && f.length() > 0) android.net.Uri.fromFile(f) else null
-            } catch (_: Exception) { null }
+                if (f.exists() && f.length() > 0) {
+                    FileProvider.getUriForFile(context, context.packageName + ".fileprovider", f)
+                } else null
+            } catch (e: Exception) {
+                Log.w("AushadhiAlarm", "tone uri failed: ${e.message}")
+                null
+            }
         }
-        val channelId = if (spokenUri != null) "medication_reminders_v3" else "medication_reminders_v2"
+        // v4: v3 stored the blocked file:// URI (created before the
+        // FileProvider fix); channel sounds are immutable, so spoken
+        // tones need a fresh channel id to take effect.
+        val channelId = if (spokenUri != null) "medication_reminders_v4" else "medication_reminders_v2"
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val soundUri = spokenUri ?: android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_NOTIFICATION)
             val channel = NotificationChannel(channelId, "Medication reminders", NotificationManager.IMPORTANCE_HIGH).apply {
@@ -84,11 +98,24 @@ class AlarmReceiver : BroadcastReceiver() {
         } else {
             @Suppress("DEPRECATION") Notification.Builder(context)
         }
+        // Belt + braces: also set the sound at builder level (channel
+        // sound alone is dropped if the stored channel already exists
+        // with a stale sound — createNotificationChannel is a no-op then).
+        val builderSound = spokenUri
+            ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
         val notification = builder
             .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(Notification.BigTextStyle().bigText(body))
+            .setSound(
+                builderSound,
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ALARM)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
+            )
+            .setDefaults(Notification.DEFAULT_VIBRATE)
             .setContentIntent(openPi)
             .setAutoCancel(true)
             .addAction(
@@ -103,6 +130,23 @@ class AlarmReceiver : BroadcastReceiver() {
 
         try {
             manager.notify(if (requestCode >= 0) requestCode else 42, notification)
+            Log.i("AushadhiAlarm", "posted code=$requestCode spoken=${spokenUri != null}")
+            // Guaranteed-audible fallback: play the tone (or bell) on the
+            // ALARM stream, which bypasses notification-volume/DND
+            // quirks on some OEMs. Best-effort; notification above is
+            // the source of truth for intake actions.
+            try {
+                val uri = spokenUri ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                val rt = RingtoneManager.getRingtone(context, uri)
+                rt?.audioAttributes = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ALARM)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build()
+                rt?.play()
+                Log.i("AushadhiAlarm", "ringtone playing=${rt?.isPlaying}")
+            } catch (e: Exception) {
+                Log.w("AushadhiAlarm", "ringtone fallback failed: ${e.message}")
+            }
         } catch (_: SecurityException) {
             // POST_NOTIFICATIONS not granted: alarm fired, UI stays source of truth on reconcile.
         }

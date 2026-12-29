@@ -45,6 +45,17 @@
         <meta-data
             android:name="flutterEmbedding"
             android:value="2" />
+        <!-- Grants the notification system read access to precomputed
+             spoken alarm tones (content:// URIs; file:// is blocked). -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
         <receiver android:name=".AlarmReceiver" android:exported="false"/>
         <receiver android:name=".NotificationActionReceiver" android:exported="false"/>
         <receiver android:name=".BootReceiver" android:exported="true">

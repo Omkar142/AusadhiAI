@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Only precomputed spoken alarm tones are shared, read-only, via
+     FileProvider content URIs for notification sound playback. -->
+<paths>
+    <files-path name="alarm_tones" path="app_flutter/alarm_tones/" />
+</paths>
