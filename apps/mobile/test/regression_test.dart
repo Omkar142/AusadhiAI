@@ -53,6 +53,124 @@ String _instruction(DateTime start, int forDays) {
       'from $s for $forDays days';
 }
 
+/// Seeds a legacy confirmed version (pre-guard era: "100 tablets")
+/// directly into the vault, like an upgraded install would find it.
+Future<AppController> _controllerWithLegacyNovax(FakeAlarmScheduler alarms) async {
+  final store = MemoryByteStore();
+  final vault = Vault(generateKeyBytes(), store);
+  final files = <String, List<int>>{};
+  final c = AppController(
+    repo: VaultRepository(vault),
+    vault: vault,
+    ai: const MockAiProvider(),
+    alarms: alarms,
+    timeZoneId: 'Asia/Kolkata',
+    writeEvidence: (id, bytes) async {
+      files['$id.enc'] = await vault.encryptMedia(bytes);
+      return '$id.enc';
+    },
+    readEvidence: (name) async => files[name],
+  );
+  await c.init();
+  await c.completeOnboarding('Test User', 'en');
+  final pid = c.activeProfileId!;
+  FieldProvenance prov(String field) => FieldProvenance(
+        field: field,
+        evidenceId: 'ev-legacy-1',
+        sourceKind: 'patient_report',
+        excerpt: 'x',
+        certainty: 'clear',
+      );
+  final legacy = ProposalDraft(
+    fields: DraftFields(
+      medicineLabel: 'Novax',
+      printedStrength: '100 mg',
+      recurrence: RecurrenceKind.daily,
+      startDate: '2026-12-20',
+      endDate: '2026-12-29',
+      administrations: const [
+        AdministrationSlot(
+          slotRef: 'slot1',
+          doseQuantity: '100',
+          doseUnit: 'tablet',
+          route: 'oral',
+          mealRelation: MealRelation.withFood,
+          alertLocalTime: '08:00',
+          evidenceIds: ['ev-legacy-1'],
+        ),
+      ],
+    ),
+    provenance: [
+      prov('medicine_label'),
+      prov('printed_strength'),
+      prov('recurrence_kind'),
+      prov('start_date'),
+      prov('end_date'),
+      prov('administrations.slot1.dose_quantity'),
+      prov('administrations.slot1.dose_unit'),
+      prov('administrations.slot1.route'),
+      prov('administrations.slot1.alert_local_time'),
+      prov('administrations.slot1.meal_relation'),
+    ],
+    identityStatus: 'patient_reported',
+    missingFields: const [],
+    conflicts: const [],
+  );
+  const medId = 'med-novax';
+  const verId = 'ver-novax-1';
+  final nowIso = DateTime.now().toUtc().toIso8601String();
+  final futureEpoch =
+      DateTime.now().add(const Duration(days: 2)).millisecondsSinceEpoch;
+  await c.repo.transact((d) async {
+    (d['evidence'] as List).add({
+      'id': 'ev-legacy-1',
+      'profile_id': pid,
+      'kind': 'text',
+      'source_kind': 'patient_report',
+      'file_name': 'ev-legacy-1.enc',
+      'created_at': nowIso,
+    });
+    (d['medications'] as List).add({
+      'id': medId,
+      'profile_id': pid,
+      'name': 'Novax',
+      'created_at': nowIso,
+    });
+    (d['versions'] as List).add({
+      'id': verId,
+      'profile_id': pid,
+      'medication_id': medId,
+      'status': 'confirmed',
+      'revision': 1,
+      'fields': legacy.fields.toJson(),
+      'provenance': legacy.provenance.map((p) => p.toJson()).toList(),
+      'identity_status': 'patient_reported',
+      'snapshot_hash': 'legacy',
+      'created_at': nowIso,
+    });
+    (d['occurrences'] as List).add({
+      'occurrence_key': '$pid|$medId|$verId|1|slot1|2099-01-01T08:00',
+      'profile_id': pid,
+      'medication_id': medId,
+      'version_id': verId,
+      'slot_ref': 'slot1',
+      'local_date': '2099-01-01',
+      'alert_local_time': '08:00',
+      'epoch_millis': futureEpoch,
+      'request_code': 4242,
+      'alarm_status': 'accepted_by_os',
+      'intake': null,
+    });
+    (d['alarm_mapping'] as List).add({
+      'profile_id': pid,
+      'occurrence_key': '$pid|$medId|$verId|1|slot1|2099-01-01T08:00',
+      'request_code': 4242,
+    });
+  });
+  await c.init();
+  return c;
+}
+
 void main() {
   group('§8 rendering corrections', () {
     test('doseSummary is complete — never truncated "1 tablet · with"', () {
@@ -347,6 +465,45 @@ void main() {
     // 0.5 -> 16384 (0x4000), little-endian bytes 00 40 at offset 46.
     expect(wav[46], 0x00);
     expect(wav[47], 0x40);
+  });
+
+  group('legacy record quarantine (upgrade path)', () {
+    test('unsafe legacy confirmed version is quarantined, alarms cancelled, history preserved', () async {
+      final alarms = FakeAlarmScheduler();
+      final c = await _controllerWithLegacyNovax(alarms);
+      // init() revalidation must have quarantined ver-novax-1.
+      final ver = c.versions.firstWhere((v) => v['id'] == 'ver-novax-1');
+      expect(ver['status'], 'quarantined',
+          reason: '100-tablet legacy record must not stay confirmed');
+      expect(ver['quarantine_blockers'].toString(),
+          contains('dose_quantity'),
+          reason: 'quarantine reason must be recorded, not silent');
+      // Alarms cancelled (directly + sweep), occurrences no longer live.
+      expect(alarms.cancelled, contains(4242));
+      final occ = c.occurrences
+          .firstWhere((o) => o['occurrence_key'].toString().contains('slot1'));
+      expect(occ['alarm_status'], 'quarantined');
+      expect(c.notice ?? '', contains('Novax'),
+          reason: 'user must be told which medicine needs checking');
+      // History preserved: medication + version rows still exist.
+      expect(c.medications.any((m) => m['name'] == 'Novax'), isTrue);
+      expect(c.versions.any((v) => v['id'] == 'ver-novax-1'), isTrue);
+    });
+
+    test('sane confirmed version is NOT quarantined', () async {
+      final alarms = FakeAlarmScheduler();
+      final c = await _controller(alarms);
+      await c.completeOnboarding('Test User', 'en');
+      final start = DateTime.now().subtract(const Duration(days: 1));
+      await c.sendText(
+          'Metformin 500 mg, 1 tablet by mouth with food at 08:00, '
+          'once daily, from ${fmtDate(start)} for 5 days');
+      expect(await c.confirmAndSave(), isTrue);
+      // Re-init (simulated upgrade) must leave sane records confirmed.
+      await c.init();
+      expect(c.versions.where((v) => v['status'] == 'confirmed'), isNotEmpty);
+      expect(c.versions.any((v) => v['status'] == 'quarantined'), isFalse);
+    });
   });
 
   testWidgets('onboarding shows native language names + demo badge',

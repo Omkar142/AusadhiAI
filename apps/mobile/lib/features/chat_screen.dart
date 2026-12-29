@@ -232,6 +232,8 @@ class _ChatScreenState extends State<ChatScreen> {
     final profileName =
         (rawName.isEmpty || rawName == 'Me' || rawName == 'मुझे') ? '' : rawName;
     return Scaffold(
+      // Keyboard must push the composer up, never cover it (P1 review).
+      resizeToAvoidBottomInset: true,
       appBar: AppBar(
         title: Row(children: [
           const BrandMark(size: 38),
@@ -318,8 +320,27 @@ class _ChatScreenState extends State<ChatScreen> {
                         ]),
                       );
                     }
+                    // Only the LATEST error bubble keeps Retry — older
+                    // failures render without it (one recoverable
+                    // message instead of a stack of dead buttons).
+                    final isLatestError = msgs[i]['kind'] == 'error' &&
+                        msgs.lastIndexWhere((m) => m['kind'] == 'error') == i;
+                    // Quick replies only on the LATEST clarify bubble
+                    // while a draft is still pending (no stale chips).
+                    final isLatestClarify = msgs[i]['kind'] == 'clarify' &&
+                        c.pendingDraft != null &&
+                        msgs.lastIndexWhere((m) => m['kind'] == 'clarify') ==
+                            i;
                     return _Bubble(
                       msg: msgs[i],
+                      showRetry: isLatestError,
+                      showQuickReplies: isLatestClarify,
+                      onQuickReply: (send) async {
+                        setState(() => _busy = true);
+                        await c.sendText(send);
+                        if (mounted) setState(() => _busy = false);
+                        _scrollDown();
+                      },
                       controller: c,
                       onOpenReview: _openReview,
                       onListen: _speakReadBack,
@@ -528,10 +549,16 @@ class _Bubble extends StatelessWidget {
     required this.onListen,
     required this.onUnknown,
     required this.onRetry,
+    this.showRetry = true,
+    this.showQuickReplies = false,
+    this.onQuickReply,
   });
   final Map<String, dynamic> msg;
   final AppController controller;
   final VoidCallback onOpenReview, onListen, onUnknown, onRetry;
+  final bool showRetry;
+  final bool showQuickReplies;
+  final void Function(String send)? onQuickReply;
 
   @override
   Widget build(BuildContext context) {
@@ -598,8 +625,29 @@ class _Bubble extends StatelessWidget {
             Text(text,
                 style: TextStyle(
                     color: isUser ? Colors.white : null, fontSize: 15.5, height: 1.42)),
-          if (!isUser && kind == 'clarify') ...[
+          if (!isUser &&
+              kind == 'clarify' &&
+              controller.pendingDraft != null) ...[
             const SizedBox(height: 8),
+            // In-chat quick replies for the CURRENT blocker (latest
+            // bubble only): one tap answers, no form, no typing.
+            if (showQuickReplies &&
+                onQuickReply != null &&
+                controller.pendingBlockers.isNotEmpty &&
+                quickRepliesForBlocker(
+                        controller.pendingBlockers.first, controller.locale)
+                    .isNotEmpty) ...[
+              Wrap(spacing: 8, runSpacing: 8, children: [
+                for (final chip in quickRepliesForBlocker(
+                    controller.pendingBlockers.first, controller.locale))
+                  ActionChip(
+                    label:
+                        Text(chip.label, style: const TextStyle(fontSize: 16)),
+                    onPressed: () => onQuickReply!(chip.send),
+                  ),
+              ]),
+              const SizedBox(height: 8),
+            ],
             Wrap(spacing: 8, children: [
               FilledButton.tonalIcon(
                 onPressed: onOpenReview,
@@ -615,7 +663,7 @@ class _Bubble extends StatelessWidget {
               ),
             ]),
           ],
-          if (!isUser && kind == 'error')
+          if (!isUser && kind == 'error' && showRetry)
             Padding(
               padding: const EdgeInsets.only(top: 8),
               child: FilledButton.tonalIcon(

@@ -324,6 +324,10 @@ class MedicineDetailScreen extends StatelessWidget {
         ? null
         : DraftFields.fromJson(
             Map<String, dynamic>.from(history.first['fields'] as Map));
+    // Quarantined (unsafe legacy) current version needs a loud banner:
+    // alarms are off and the user must clarify before reactivation.
+    final isQuarantined =
+        history.isNotEmpty && history.first['status'] == 'quarantined';
     final past = c.pastOccurrencesFor(medId);
     final upcoming = c.occurrences
         .where((o) =>
@@ -370,6 +374,29 @@ class MedicineDetailScreen extends StatelessWidget {
               ]),
             ),
           ),
+          if (isQuarantined)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+              child: Card(
+                color: AppTokens.amber.withValues(alpha: 0.12),
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Icon(Icons.warning_amber_rounded,
+                            color: AppTokens.amber, size: 26),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Text(
+                            'Needs checking: this older save doesn’t pass today’s safety check (for example, the amount looks wrong), so its reminders are OFF. Please Edit it and confirm the correct amount before using it again. Nothing was deleted.',
+                            style: const TextStyle(fontSize: 15, height: 1.45),
+                          ),
+                        ),
+                      ]),
+                ),
+              ),
+            ),
           const SectionTitle('Instructions as you reported them'),
           if (current != null)
             Card(

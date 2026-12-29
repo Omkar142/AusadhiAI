@@ -513,6 +513,19 @@ void main() {
           contains('strength'));
     });
 
+    test('short follow-ups inherit previous style (continuity)', () {
+      expect(replyLocaleWithContinuity('1 tablet', 'en', 'hinglish'),
+          'hinglish');
+      expect(replyLocaleWithContinuity('2 tablet', 'en', 'onglish'),
+          'onglish');
+      expect(
+          replyLocaleWithContinuity(
+              'Mu ebe Zorvax neba aucha', 'en', 'hinglish'),
+          'onglish',
+          reason: 'strong signal always wins over continuity');
+      expect(replyLocaleWithContinuity('hello', 'en', null), 'en');
+    });
+
     test('questionForBlocker speaks Hinglish and Onglish', () {
       expect(questionForBlocker('missing:administrations.slot1.dose_quantity', 'hinglish'),
           'Har baar kitna lena hai?');
@@ -575,6 +588,19 @@ void main() {
           'Dawa ka time ho gaya. 1 Goli Paracetamol lo — 8:00 AM।');
       expect(alarmPhrase('Paracetamol', slot, 'onglish'),
           contains('Osudha samaya heigala'));
+    });
+  });
+
+  group('in-chat quick replies', () {
+    test('dose_quantity offers tablet-count chips, never a suggestion', () {
+      final chips = quickRepliesForBlocker(
+          'missing:administrations.slot1.dose_quantity', 'hinglish');
+      expect(chips.map((c) => c.label), containsAll(['½ goli', '1 goli', '2 goliyan', 'Mujhe nahi pata']));
+      expect(chips.map((c) => c.send), containsAll(['half tablet', '1 tablet', '2 tablets']));
+    });
+
+    test('unknown blocker yields no chips (typed answer path stays)', () {
+      expect(quickRepliesForBlocker('missing:medicine_label', 'en'), isEmpty);
     });
   });
 

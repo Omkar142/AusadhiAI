@@ -72,7 +72,23 @@ String replyLocaleFor(String userText, String preferred) {
   final orScore = tokens.where(_odiaRomanMarkers.contains).length;
   if (orScore >= 2 && orScore >= hiScore) return 'onglish';
   if (hiScore >= 2) return 'hinglish';
+  if (orScore == 1 && hiScore == 0 && preferred == 'hi') return 'onglish';
+  if (hiScore == 1 && orScore == 0 && preferred == 'en') return 'hinglish';
   return preferred;
+}
+
+/// Style continuity for short follow-ups: messages with no detectable
+/// style inherit the previous reply style (so "Doctor ne ye medicine
+/// lene ko kaha hai" followed by "1 tablet" stays Hinglish), while
+/// strong-signal messages always reset to their own detected style.
+String replyLocaleWithContinuity(
+    String userText, String preferred, String? previousStyle) {
+  final detected = replyLocaleFor(userText, preferred);
+  if (detected != preferred) return detected;
+  if (previousStyle == 'hinglish' || previousStyle == 'onglish') {
+    return previousStyle!;
+  }
+  return detected;
 }
 
 String mealText(MealRelation m, String locale) => switch (m) {
@@ -182,6 +198,90 @@ String questionForField(String field) {
       'I lost the source for that detail — please tell me again, or add the photo.',
     _ => 'Could you confirm that part again, in your own words?',
   };
+}
+
+/// One-tap quick replies for the current clarification blocker
+/// (WhatsApp-style in-chat answers). Each chip sends a natural
+/// sentence the merge/extraction path already understands — chips
+/// record ONLY what the user taps, never a suggested dose.
+List<({String label, String send})> quickRepliesForBlocker(
+    String code, String locale) {
+  final kind = code.split(':').first;
+  final rest = code.contains(':') ? code.substring(code.indexOf(':') + 1) : '';
+  final field =
+      rest.replaceAll(RegExp(r'^administrations\.[A-Za-z0-9_-]+\.'), '');
+  String dontKnow() => _style(
+        locale,
+        'I don’t know',
+        'मुझे नहीं पता',
+        'Mujhe nahi pata',
+        'Mu janini',
+      );
+  List<({String label, String send})> chip(String en, String hi, String hing,
+          String ongl, String send) =>
+      [(label: _style(locale, en, hi, hing, ongl), send: send)];
+  switch (field) {
+    case 'dose_quantity':
+      return [
+        ...chip('½ tablet', '½ गोली', '½ goli', '½ goli', 'half tablet'),
+        ...chip('1 tablet', '1 गोली', '1 goli', '1 goli', '1 tablet'),
+        ...chip('2 tablets', '2 गोलियां', '2 goliyan', '2 goli', '2 tablets'),
+        (label: dontKnow(), send: 'I don’t know'),
+      ];
+    case 'dose_unit':
+      return [
+        ...chip('Tablet', 'गोली', 'Goli', 'Goli', 'tablet'),
+        ...chip('Capsule', 'कैप्सूल', 'Capsule', 'Capsule', 'capsule'),
+        ...chip('ml', 'ml', 'ml', 'ml', 'ml'),
+        ...chip('Drops', 'बूंदें', 'Drops', 'Bundha', 'drops'),
+        (label: dontKnow(), send: 'I don’t know'),
+      ];
+    case 'route':
+      return [
+        ...chip('By mouth', 'मुँह से', 'Munh se', 'Munha ru', 'by mouth'),
+        ...chip('Injection', 'इंजेक्शन', 'Injection', 'Injection', 'injection'),
+        ...chip('On the skin', 'त्वचा पर', 'Twacha par', 'Twacha upare',
+            'on the skin'),
+        (label: dontKnow(), send: 'I don’t know'),
+      ];
+    case 'meal_relation':
+      return [
+        ...chip('Before food', 'भोजन से पहले', 'Khane se pehle', 'Khaiba agare',
+            'before food'),
+        ...chip('After food', 'भोजन के बाद', 'Khane ke baad', 'Khaiba pare',
+            'after food'),
+        ...chip('With food', 'भोजन के साथ', 'Khane ke saath', 'Khaiba saathare',
+            'with food'),
+        (label: dontKnow(), send: 'I don’t know'),
+      ];
+    case 'alert_local_time':
+      return [
+        ...chip('Morning 8 AM', 'सुबह 8 बजे', 'Subah 8 baje', 'Sakalu 8 ta',
+            'remind at 08:00'),
+        ...chip('Night 8 PM', 'रात 8 बजे', 'Raat 8 baje', 'Rati 8 ta',
+            'remind at 20:00'),
+        (label: dontKnow(), send: 'I don’t know'),
+      ];
+    case 'recurrence_kind':
+      return [
+        ...chip('Once a day', 'दिन में एक बार', 'Din mein ek baar',
+            'Dina ku thare', 'once daily'),
+        ...chip('Twice a day', 'दिन में दो बार', 'Din mein do baar',
+            'Dina ku dui thara', 'twice daily'),
+        ...chip('Only once', 'केवल एक बार', 'Sirf ek baar', 'Kebala thare',
+            'one time only'),
+        (label: dontKnow(), send: 'I don’t know'),
+      ];
+    default:
+      if (kind == 'missing' && field == 'dose') {
+        return [
+          ...chip('1 tablet daily', 'रोज़ 1 गोली', 'Roz 1 goli', 'Dina ku 1 goli',
+              '1 tablet daily'),
+          (label: dontKnow(), send: 'I don’t know'),
+        ];
+      }
+      return const [];
+  }
 }
 
 /// Guidance when a printed strength (e.g. "150mg") was typed as the

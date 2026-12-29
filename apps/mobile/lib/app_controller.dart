@@ -148,6 +148,7 @@ class AppController extends ChangeNotifier {
   bool exactAlarmAllowed = false;
   bool notificationsAllowed = false;
   String? notice; // transient user-facing status (template text)
+  String? _lastReplyStyle; // for short-follow-up style continuity
 
   Map<String, dynamic> get _dataOrEmpty =>
       _cache ?? {'profiles': [], 'messages': [], 'evidence': []};
@@ -190,6 +191,12 @@ class AppController extends ChangeNotifier {
         }
       }
       _restoreLastFailed(settings);
+      // Upgrade safety: revalidate stored confirmed versions against
+      // the CURRENT safety policy. Unsafe legacy records (created
+      // before a guard existed) are quarantined — never deleted,
+      // never silently edited — their alarms cancelled, and the user
+      // is told to clarify before reactivation via Review/Edit.
+      await _quarantineUnsafeLegacy();
     } catch (e) {
       error = 'Could not open encrypted local storage. Your data was not changed.';
       debugPrint('init failed: $e');
@@ -235,6 +242,79 @@ class AppController extends ChangeNotifier {
         .where((m) => m['profile_id'] == activeProfileId)
         .toList();
     exactAlarmAllowed = await alarms.canScheduleExact();
+  }
+
+  /// Revalidate every confirmed version in the vault against today's
+  /// safety policy. Blocked versions become `quarantined` (history
+  /// preserved verbatim), future occurrences lose their alarms, and
+  /// [notice] names the medicines needing clarification. Idempotent:
+  /// already-quarantined rows are skipped. Runs on every init, so an
+  /// upgraded install cleans legacy data without a DB wipe.
+  Future<void> _quarantineUnsafeLegacy() async {
+    if (activeProfileId == null) return;
+    final data = await repo.load();
+    final allEvidence = repo
+        .collection(data, 'evidence')
+        .map((e) => e['id'].toString())
+        .toSet();
+    final meds = {
+      for (final m in repo.collection(data, 'medications'))
+        m['id'].toString(): (m['name'] ?? 'Medicine').toString(),
+    };
+    final quarantinedNames = <String>{};
+    final codesToCancel = <int>[];
+    final nowIso = DateTime.now().toUtc().toIso8601String();
+    await repo.transact((d) async {
+      final vers = (d['versions'] as List?) ?? [];
+      final occs = (d['occurrences'] as List?) ?? [];
+      for (final v in vers) {
+        if (v is! Map) continue;
+        if (v['status'] != 'confirmed') continue;
+        if (v['profile_id']?.toString() != activeProfileId) continue;
+        ProposalDraft draft;
+        try {
+          draft = ProposalDraft.fromJson({
+            'fields': v['fields'],
+            'provenance': v['provenance'] ?? const [],
+            'identity_status': v['identity_status'] ?? 'unknown',
+            'missing_fields': const [],
+            'conflicts': const [],
+          });
+        } catch (_) {
+          continue; // unreadable row: leave for manual review, never guess
+        }
+        final r = evaluateDraft(draft, knownEvidenceIds: allEvidence);
+        if (r.canConfirm) continue;
+        v['status'] = 'quarantined';
+        v['quarantine_blockers'] = r.blockers;
+        v['quarantined_at'] = nowIso;
+        final vid = v['id'].toString();
+        quarantinedNames.add(meds[v['medication_id']?.toString()] ?? 'A medicine');
+        for (final o in occs) {
+          if (o is Map && o['version_id']?.toString() == vid) {
+            o['alarm_status'] = 'quarantined';
+            final code = (o['request_code'] as num?)?.toInt();
+            if (code != null && o['intake'] == null) codesToCancel.add(code);
+          }
+        }
+        (d['audit_events'] as List?)?.add({
+          'at': nowIso,
+          'event': 'version_quarantined',
+          'version_id': vid,
+          'blockers': r.blockers,
+        });
+      }
+    });
+    for (final code in codesToCancel) {
+      await alarms.cancel(code);
+    }
+    if (quarantinedNames.isNotEmpty) {
+      final names = quarantinedNames.join(', ');
+      notice = locale == 'hi'
+          ? '$names पहले की सहेजी जानकारी अब सुरक्षित नहीं मानी जा रही, इसलिए उसके अलार्म बंद कर दिए गए हैं। कृपया Medicines में उसे खोलकर फिर से जांचें।'
+          : '$names from an older save no longer passes today\'s safety check, so its alarms were turned off. Please open it in Medicines and check it again before using.';
+      await _refreshViews();
+    }
   }
 
   Future<void> completeOnboarding(String name, String chosenLocale) async {
@@ -876,7 +956,9 @@ class AppController extends ChangeNotifier {
     _clearLastFailed();
     // Chat replies mirror the user's own style (pure vs Hinglish/Onglish
     // Roman code-mixed); Review/clinical rendering stays in [locale].
-    final replyLocale = replyLocaleFor(text, locale);
+    // Short follow-ups with no signal inherit the previous style.
+    final replyLocale = replyLocaleWithContinuity(text, locale, _lastReplyStyle);
+    _lastReplyStyle = replyLocale;
     if (proposal.intent == 'urgent_escalation') {
       await _appendAssistant(urgentText(locale), 'urgent');
       return;
