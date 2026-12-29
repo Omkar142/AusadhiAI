@@ -622,6 +622,18 @@ void main() {
       expect(replyLocaleFor('mu janini', 'en'), 'onglish');
       expect(replyLocaleFor('mujhe nahi pata', 'en'), 'hinglish');
     });
+
+    test('moro idea nahin family is dont-know and Onglish (live screenshot)', () {
+      expect(isDontKnowText('moro idea nahin'), isTrue);
+      expect(isDontKnowText('mora idea nahi hai'), isTrue);
+      expect(isDontKnowText('idea nahin'), isTrue);
+      expect(isDontKnowText('mo idea nahi'), isTrue);
+      expect(isDontKnowText('kuch nahi pata'), isTrue);
+      expect(replyLocaleFor('moro idea nahin', 'en'), 'onglish');
+      expect(replyLocaleFor('mora idea nahi hai', 'en'), 'onglish');
+      expect(couldNotTurnText('onglish'), contains('Mu eha'));
+      expect(couldNotTurnText('hinglish'), contains('nahi bana paya'));
+    });
   });
 
   group('encrypted vault', () {

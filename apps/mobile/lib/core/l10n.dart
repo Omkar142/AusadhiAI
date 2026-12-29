@@ -45,9 +45,11 @@ const _hindiStrong = {'mujhe', 'subah', 'shaam', 'dawa', 'goli'};
 const _odiaRomanMarkers = [
   'mu', 'ebe', 'aucha', 'heba', 'khaibi', 'neba', 'asuchi', 'kemiti',
   'kete', 'gote', 'basi', 'kale', 'paini', 'dina', 'au', 'hela', 'thare',
+  'moro', 'mora', 'idea', 'nahin',
 ];
 const _odiaStrong = {
-  'khaibi', 'neba', 'aucha', 'ebe', 'kemiti', 'paini', 'janini',
+  'khaibi', 'neba', 'aucha', 'ebe', 'kemiti', 'paini', 'janini', 'moro',
+  'mora',
 };
 
 /// True when the user typed (or tapped) a spoken "I don't know" in
@@ -70,9 +72,27 @@ bool isDontKnowText(String text) {
     'nahi jaanta',
     'nahi jaanti',
     'pata nahi',
+    'kuch nahi pata',
+    // Roman Odia/Hinglish "no idea" family (live screenshot):
+    // moro/mora/mo + idea + nahin/nahi.
+    'moro idea',
+    'mora idea',
+    'mo idea',
+    'idea nahin',
+    'idea nahi',
   ];
   return phrases.any(t.contains);
 }
+
+/// Localized reply when no medication note could be formed yet.
+/// Mirrors the user's style instead of always answering in English.
+String couldNotTurnText(String locale) => _style(
+      locale,
+      'I couldn’t turn that into a medication note yet. Your message is saved — add the missing details below.',
+      'मैं अभी इसे दवा के नोट में नहीं बदल पाया। आपका संदेश सहेज लिया गया है — नीचे कमी की जानकारी जोड़ें।',
+      'Main use abhi dawa ke note mein nahi bana paya. Aapka message save ho gaya hai — neeche kami ki detail jodein.',
+      'Mu eha kebe osudha note re paribartana kariparini. Apananka sandesa save heigala — tale kamti bibarana jodantu.',
+    );
 
 /// Localized "noted, stays a draft" reply for a don't-know answer.
 String clarifyDoneText(String locale) => _style(

@@ -986,9 +986,7 @@ class AppController extends ChangeNotifier {
       return;
     }
     if (proposal.drafts.isEmpty) {
-      await _appendAssistant(
-          'I couldn’t turn that into a medication note yet. Your message is saved — add the missing details below.',
-          'clarify');
+      await _appendAssistant(couldNotTurnText(replyLocale), 'clarify');
       return;
     }
     // Conversational merge: a short answer to a clarification question
