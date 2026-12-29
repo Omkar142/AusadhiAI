@@ -34,6 +34,10 @@ class MainActivity : FlutterActivity() {
                         result.success(null)
                     }
                     "canScheduleExact" -> result.success(AlarmIntents.canScheduleExact(this))
+                    "stopAlarmSound" -> {
+                        AlarmSound.stop(this)
+                        result.success(null)
+                    }
                     "getTimeZoneId" -> result.success(TimeZone.getDefault().id)
                     "drainActions" -> result.success(AlarmIntents.drainActions(this))
                     "openExactAlarmSettings" -> {
@@ -54,6 +58,13 @@ class MainActivity : FlutterActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Opening the app from an alarm resolves it: stop ringing now.
+        AlarmSound.stop(this)
         // No auto-request: Dart asks for notification permission in context.
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        AlarmSound.stop(this)
     }
 }

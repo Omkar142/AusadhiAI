@@ -118,6 +118,23 @@ class AlarmReceiver : BroadcastReceiver() {
             .setDefaults(Notification.DEFAULT_VIBRATE)
             .setContentIntent(openPi)
             .setAutoCancel(true)
+            // Typical-alarm behavior: appear full-screen (lock screen /
+            // heads-up) instead of hiding in the shade. Requires
+            // USE_FULL_SCREEN_INTENT (API 34+ gates it to alarm apps;
+            // failure is non-fatal — heads-up still shows).
+            .setFullScreenIntent(openPi, true)
+            .setDeleteIntent(
+                PendingIntent.getBroadcast(
+                    context, 9500 + requestCode,
+                    Intent(context, NotificationActionReceiver::class.java).apply {
+                        this.action = AlarmIntents.ACTION_DISMISSED
+                        putExtra("occurrenceKey", occurrenceKey)
+                        putExtra("requestCode", requestCode)
+                        putExtra("action", "dismissed")
+                    },
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+            )
             .addAction(
                 Notification.Action.Builder(null, "Taken",
                     actionIntent(8000 + requestCode, "taken", NotificationActionReceiver::class.java, AlarmIntents.ACTION_TAKEN)).build()
@@ -131,22 +148,10 @@ class AlarmReceiver : BroadcastReceiver() {
         try {
             manager.notify(if (requestCode >= 0) requestCode else 42, notification)
             Log.i("AushadhiAlarm", "posted code=$requestCode spoken=${spokenUri != null}")
-            // Guaranteed-audible fallback: play the tone (or bell) on the
-            // ALARM stream, which bypasses notification-volume/DND
-            // quirks on some OEMs. Best-effort; notification above is
-            // the source of truth for intake actions.
-            try {
-                val uri = spokenUri ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-                val rt = RingtoneManager.getRingtone(context, uri)
-                rt?.audioAttributes = AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_ALARM)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                    .build()
-                rt?.play()
-                Log.i("AushadhiAlarm", "ringtone playing=${rt?.isPlaying}")
-            } catch (e: Exception) {
-                Log.w("AushadhiAlarm", "ringtone fallback failed: ${e.message}")
-            }
+            // Single-play spoken tone / bell on the ALARM stream via the
+            // shared AlarmSound owner — Taken/Snooze/dismiss/open all
+            // stop it (previously it looped forever after Taken).
+            AlarmSound.play(context, spokenUri)
         } catch (_: SecurityException) {
             // POST_NOTIFICATIONS not granted: alarm fired, UI stays source of truth on reconcile.
         }

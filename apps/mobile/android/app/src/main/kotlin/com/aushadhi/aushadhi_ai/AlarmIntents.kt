@@ -15,6 +15,7 @@ object AlarmIntents {
     const val ACTION_ALARM = "com.aushadhi.ALARM"
     const val ACTION_TAKEN = "com.aushadhi.TAKEN"
     const val ACTION_SNOOZE = "com.aushadhi.SNOOZE"
+    const val ACTION_DISMISSED = "com.aushadhi.DISMISSED"
 
     fun pendingIntent(context: Context, requestCode: Int, cls: Class<*>): PendingIntent {
         val intent = Intent(context, cls).apply {
