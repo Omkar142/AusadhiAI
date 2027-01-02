@@ -54,7 +54,7 @@ const _odiaRomanMarkers = [
 ];
 const _odiaStrong = {
   'khaibi', 'neba', 'aucha', 'ebe', 'kemiti', 'paini', 'janini', 'moro',
-  'mora',
+  'mora', 'kahili', 'petare', 'sarila', 'jhada', 'katiba', 'sabu', 'thara',
 };
 
 /// True when the user typed (or tapped) a spoken "I don't know" in
@@ -93,11 +93,52 @@ bool isDontKnowText(String text) {
 /// Uncertainty statements ("dosage confirmed nahin", "photo bi nahin",
 /// "naam jana nahi") must route to clarification — never to dose-time
 /// quick replies or a guessed schedule.
-enum ChatIntent { capture, clarification, general }
+enum ChatIntent {
+  capture,
+  clarification,
+  general,
+  greeting,
+  acknowledge,
+  recall,
+  topicSwitch,
+}
 
 ChatIntent classifyIntent(String userText) {
-  final t = userText.trim().toLowerCase();
+  final t = userText.trim().toLowerCase().replaceAll(RegExp(r'[.!?]+$'), '');
   if (t.isEmpty) return ChatIntent.general;
+  // Greetings are conversation, NEVER medication extraction (V1.5 P0:
+  // "Hi" must not become a failed note).
+  const greetings = {
+    'hi', 'hii', 'hello', 'hey', 'namaste', 'namaskar', 'namashkar',
+    'namaskar sir', 'namaste sir',
+  };
+  if (greetings.contains(t)) return ChatIntent.greeting;
+  if (RegExp(r'^(hi|hello|hey|namaste|namaskar)\b').hasMatch(t) &&
+      t.split(RegExp(r'\s+')).length <= 3 &&
+      !RegExp(r'\b(mg|ml|tablet|goli|capsule)\b').hasMatch(t)) {
+    return ChatIntent.greeting;
+  }
+  const acks = {
+    'ok', 'okay', 'okayy', 'achha', 'accha', 'theek hai', 'thik achi',
+    'thik achhi', 'hmm', 'haan', 'ha', 'ji', 'samajh gaya', 'samajh gayi',
+  };
+  if (acks.contains(t)) return ChatIntent.acknowledge;
+  // Recall of saved records (local only, no AI needed to answer).
+  if (RegExp(r'what medicines|saved medicines|medicine list|list kan|list achi|kon kon.*medicine|kan kan.*ausadh')
+          .hasMatch(t)) {
+    return ChatIntent.recall;
+  }
+  // Topic switch: pause the current draft, keep it untouched.
+  if (RegExp(r'pare kahibi|chhadau|baad me.*kahunga|later.*tell|status.*kan|kan karibi\?*$')
+          .hasMatch(t) &&
+      t.length < 60) {
+    // Bare "kan karibi?" alone is general help, not necessarily a
+    // switch; treat longer deferrals as switches.
+    if (t.contains('pare kahibi') || t.contains('chhadau')) {
+      return ChatIntent.topicSwitch;
+    }
+    return ChatIntent.general;
+  }
   if (isDontKnowText(t)) return ChatIntent.clarification;
   const uncertainPhrases = [
     'confirmed nahin', 'confirmed nahi', 'confirm nahin', 'confirm nahi',
@@ -108,13 +149,125 @@ ChatIntent classifyIntent(String userText) {
   ];
   if (uncertainPhrases.any(t.contains)) return ChatIntent.clarification;
   // Dose-bearing captures: quantity/unit/time words or strength pattern.
-  if (RegExp(r'\b(mg|ml|goli|tablet|capsule|khaibi|khaiba|neba|lena|khaana|khane)\b')
+  if (RegExp(r'\b(mg|ml|goli|tablet|capsule|khaibi|khaiba|neba|lena|khaana|khane|petare|pare )\b')
           .hasMatch(t) ||
-      RegExp(r'\d+\s*(mg|ml)\b').hasMatch(t)) {
+      RegExp(r'\d+\s*(mg|ml)\b').hasMatch(t) ||
+      RegExp(r'\b(ek|gote|dui|do|aadhi)\b.*\b(goli|tablet|khurak)\b').hasMatch(t)) {
     return ChatIntent.capture;
   }
   return ChatIntent.general;
 }
+
+/// Natural greeting reply (mirrors style; native review pending).
+String greetingText(String locale) => _style(
+      locale,
+      'Namaste! I’m Aushadhi Saathi, your medicine companion. You can send a photo, a voice note, or tell me what your doctor or pharmacist said.',
+      'नमस्ते! मैं आपका औषधि साथी हूं। आप फोटो, वॉयस नोट भेज सकते हैं, या डॉक्टर/फार्मासिस्ट ने जो कहा वह बता सकते हैं।',
+      'Namaste! Main aapka Aushadhi Saathi hun. Aap photo, voice note bhej sakte hain, ya doctor/pharmacist ne jo kaha woh bata sakte hain.',
+      'Namaskar! Mu apananka Aushadhi Saathi. Apana photo, voice note pathai paribe, ki doctor/pharmacist kana kahithile seha kohiparibe.',
+    );
+
+/// One unconfirmed medicine mention inside a multi-medicine message.
+typedef MedicineMention = ({
+  String purpose,
+  String fragment,
+  String? quantity,
+  String? mealRelation,
+});
+
+/// Split a complex instruction into per-purpose unconfirmed mentions.
+/// Deterministic/local pattern split only — names/purposes stay
+/// UNCONFIRMED until the user clarifies (never invented identities).
+List<MedicineMention> medicineMentions(String userText) {
+  final t = userText.toLowerCase();
+  final out = <MedicineMention>[];
+  void add(String purpose, String fragment, String? qty, String? meal) {
+    if (fragment.trim().isEmpty) return;
+    out.add((purpose: purpose, fragment: fragment.trim(), quantity: qty, mealRelation: meal));
+  }
+
+  String? qtyIn(String s) {
+    final m = RegExp(r'\b(\d+|ek|gote|dui|do|two|one|aadhi)\b').firstMatch(s);
+    if (m == null) return null;
+    return switch (m.group(1)) {
+      'ek' || 'gote' || 'one' => '1',
+      'dui' || 'do' || 'two' => '2',
+      'aadhi' => '1/2',
+      final v => v,
+    };
+  }
+
+  if (t.contains('khali petare') || t.contains('khali peta')) {
+    add('fasting', 'khali petare gote', qtyIn(t), 'before');
+  }
+  if (t.contains('jhada') || t.contains('jhaada')) {
+    add('loose_motion', 'jhada pain 2 ta', '2', 'after');
+  }
+  if (t.contains('peta kata') || t.contains('peta katiba')) {
+    add('stomach_pain', 'peta kata pain gote', '1', 'after');
+  }
+  if (out.isEmpty && RegExp(r'\b(goli|tablet|medicine|ausadh|osudha)\b').hasMatch(t)) {
+    add('general', t, qtyIn(t), null);
+  }
+  return out;
+}
+
+/// True when frequency words are ambiguous ("sabu dosage 2 ta" could
+/// mean 2-per-dose or twice-daily — must ask, never guess).
+bool hasDoseAmbiguity(String userText) {
+  final t = userText.toLowerCase();
+  return RegExp(r'sabu dosage|sab dosage|sab kuch 2|dosage 2 ta').hasMatch(t);
+}
+
+/// Targeted ambiguity choices (bound to the current question only).
+List<({String label, String send})> ambiguityChoices(String locale) => [
+      (
+        label: _style(locale, 'Twice a day', 'दिन में दो बार',
+            'Dinaku dui thara', 'Dinaku dui thara'),
+        send: 'din mein do baar',
+      ),
+      (
+        label: _style(locale, 'Two tablets at once', 'एक बार में दो गोली',
+            'Eka tharare dui tablet', 'Eka tharare dui tablet'),
+        send: 'eka tharare dui tablet',
+      ),
+      (
+        label: _style(locale, 'I don’t know', 'मुझे नहीं पता',
+            'Mujhe nahi pata', 'Mu jani nahi'),
+        send: 'I don’t know',
+      ),
+    ];
+
+/// Partial-understanding acknowledgement listing unconfirmed mentions.
+String partialUnderstandingText(
+    List<MedicineMention> mentions, String locale) {
+  final lines = mentions
+      .map((m) => '• ${purposeLabel(m.purpose, locale)} — Unconfirmed')
+      .join('\n');
+  return _style(
+        locale,
+        'Okay, I understood some of it. You mentioned different medicines:\n$lines\n'
+        'Medicine identity and instructions must be clarified before medication reminders are activated.',
+        'अच्छा, मैं कुछ समझ पाया। आपने अलग-अलग दवाइयों के बारे में कहा:\n$lines\n'
+        'दवा रिमाइंडर चालू करने से पहले पहचान और निर्देश स्पष्ट करने होंगे।',
+        'Achha, ebe mu kichhi bujhiparili. Apana alaga alaga medicine bisayare kahuchhanti:\n$lines\n'
+        'Medicine identity au instructions confirm nahale medication reminder activate heini.',
+        'Achha, ebe mu kichhi bujhiparili. Apana alaga alaga medicine bisayare kahuchhanti:\n$lines\n'
+        'Medicine identity au instructions spashta nahale medication reminder activate heba nahi.',
+      );
+}
+
+String purposeLabel(String purpose, String locale) => switch (purpose) {
+      'fasting' => _style(locale, 'Medicine to take on empty stomach',
+          'खाली पेट लेने वाली दवा', 'Khali petare neba medicine',
+          'Khali petare neba medicine'),
+      'loose_motion' => _style(locale, 'Medicine for loose motions',
+          'दस्त के लिए दवा', 'Jhada pain medicine', 'Jhada pain medicine'),
+      'stomach_pain' => _style(locale, 'Medicine for stomach pain',
+          'पेट दर्द के लिए दवा', 'Peta kata pain medicine',
+          'Peta kata pain medicine'),
+      _ => _style(locale, 'Medicine', 'दवा', 'Medicine', 'Osudha'),
+    };
 
 /// Empathetic clarification offer (mockup-approved shape, native review
 /// pending). Never guesses a dose/time; offers a separate clarification

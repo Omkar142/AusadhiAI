@@ -143,6 +143,10 @@ class AppController extends ChangeNotifier {
   List<Map<String, dynamic>> occurrences = [];
   List<Map<String, dynamic>> evidence = [];
   ProposalDraft? pendingDraft;
+  /// Additional unconfirmed drafts from multi-medicine messages.
+  /// Each keeps its own identity/blockers — never merged, never saved
+  /// until individually clarified + confirmed by the user.
+  final List<ProposalDraft> queuedDrafts = [];
   List<String> pendingBlockers = [];
   bool canConfirm = false;
   String? pendingEvidenceId;
@@ -743,6 +747,45 @@ class AppController extends ChangeNotifier {
 
   Future<void> sendText(String text) async {
     if (activeProfileId == null || text.trim().isEmpty) return;
+    // V1.5 conversation router (deterministic, local, zero tokens):
+    // greetings/acks/recall/topic-switches are conversation, never
+    // medication extraction. Pending draft is preserved untouched.
+    final intent = classifyIntent(text);
+    if (intent == ChatIntent.greeting ||
+        intent == ChatIntent.acknowledge ||
+        intent == ChatIntent.topicSwitch) {
+      await _storeTextEvidence(text.trim());
+      final style = replyLocaleWithContinuity(text, locale, _lastReplyStyle);
+      _lastReplyStyle = style;
+      final reply = intent == ChatIntent.greeting
+          ? greetingText(style)
+          : intent == ChatIntent.acknowledge
+              ? styleText(
+                  style,
+                  'Okay. Tell me in your own words what your doctor or pharmacist said — photo, voice, or text.',
+                  'ठीक है। डॉक्टर या फार्मासिस्ट ने जो कहा वह अपने शब्दों में बताएं — फोटो, वॉयस, या टेक्स्ट।',
+                  'Thik hai. Doctor ya pharmacist ne jo kaha woh apne shabdon mein bataiyein — photo, voice, ya text.',
+                  'Thik achi. Doctor ba pharmacist kana kahithile apananka shabda re kuhantu — photo, voice, ki text.')
+              : styleText(
+                  style,
+                  'Okay, we’ll come back to that. Your current draft is saved — tell me anytime you’re ready.',
+                  'ठीक है, हम उस पर बाद में आएंगे। आपका वर्तमान ड्राफ्ट सहेजा है — जब तैयार हों बता दें।',
+                  'Thik hai, hum usa par baad mein aayenge. Aapka current draft save hai — jab ready hon bata dein.',
+                  'Thik achi, ame pare seha ku asiba. Apananka current draft save achi — ebe chhadau, pare kohiparibe.');
+      await _appendAssistant(reply, 'text');
+      await _refreshViews();
+      notifyListeners();
+      return;
+    }
+    if (intent == ChatIntent.recall) {
+      await _storeTextEvidence(text.trim());
+      final style = replyLocaleWithContinuity(text, locale, _lastReplyStyle);
+      _lastReplyStyle = style;
+      await _appendAssistant(_recallText(style), 'text');
+      await _refreshViews();
+      notifyListeners();
+      return;
+    }
     // Clarification-reminder choices (mockup buttons): local handling,
     // zero AI tokens, never a medication alarm.
     if (text.trim() == '__clarify_reminder__') {
@@ -1036,6 +1079,72 @@ class AppController extends ChangeNotifier {
     if (proposal.intent == 'recall') {
       await _appendAssistant(_recallText(replyLocale), 'text');
       return;
+    }
+    // V1.5 multi-medicine: mentions ≥2 always queue separate
+    // unconfirmed drafts (never merged, never auto-confirmed),
+    // regardless of how many drafts the provider returned.
+    final multiMentions = medicineMentions(text);
+    if (multiMentions.length >= 2) {
+      final mentions = multiMentions;
+      {
+        // First mention becomes the active (still unconfirmed) draft;
+        // the rest queue separately — never merged, never confirmed.
+        final first = mentions.first;
+        pendingDraft = ProposalDraft(
+          fields: DraftFields(
+            medicineLabel: purposeLabel(first.purpose, replyLocale),
+            administrations: [
+              AdministrationSlot(
+                slotRef: 'slot1',
+                doseQuantity: first.quantity,
+                doseUnit: 'tablet',
+                mealRelation: switch (first.mealRelation) {
+                  'before' => MealRelation.before,
+                  'after' => MealRelation.after,
+                  _ => MealRelation.unknown,
+                },
+                evidenceIds: [evidenceId],
+              ),
+            ],
+          ),
+          provenance: const [],
+          identityStatus: 'unknown',
+          missingFields: const ['medicine_label'],
+          conflicts: const [],
+        );
+        pendingBlockers = const ['missing:medicine_label'];
+        canConfirm = false;
+        await persistPendingDraft();
+        for (final m in mentions.skip(1)) {
+          queuedDrafts.add(ProposalDraft(
+            fields: DraftFields(
+              medicineLabel: purposeLabel(m.purpose, replyLocale),
+              administrations: [
+                AdministrationSlot(
+                  slotRef: 'slot1',
+                  doseQuantity: m.quantity,
+                  doseUnit: 'tablet',
+                  mealRelation: switch (m.mealRelation) {
+                    'before' => MealRelation.before,
+                    'after' => MealRelation.after,
+                    _ => MealRelation.unknown,
+                  },
+                  evidenceIds: [evidenceId],
+                ),
+              ],
+            ),
+            provenance: const [],
+            identityStatus: 'unknown',
+            missingFields: const ['medicine_label'],
+            conflicts: const [],
+          ));
+        }
+        await _appendAssistant(
+            '${partialUnderstandingText(mentions, replyLocale)}\n'
+            '${hasDoseAmbiguity(text) ? styleText(replyLocale, 'One thing to confirm: when you said “all dosage 2”, did you mean twice a day, or two tablets at once?', 'एक बात पुष्टि करें: “सब खुराक 2” का मतलब दिन में दो बार है, या एक बार में दो गोली?', 'Ek baat confirm karein: “sabu dosage 2” ka matlab din mein do baar hai, ya eka tharare dui tablet?', 'Gote katha confirm karibe? Apana “sabu dosage 2 ta” kahile, dinaku dui thara na eka tharare dui tablet?') : ''}',
+            'clarify');
+        return;
+      }
     }
     if (proposal.drafts.isEmpty) {
       await _appendAssistant(couldNotTurnText(replyLocale), 'clarify');

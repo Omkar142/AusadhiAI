@@ -237,26 +237,31 @@ class _ChatScreenState extends State<ChatScreen> {
       // Keyboard must push the composer up, never cover it (P1 review).
       resizeToAvoidBottomInset: true,
       appBar: AppBar(
-        title: Row(children: [
-          const BrandMark(size: 38),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-                key: const ValueKey('chat-app-name'),
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text('Aushadhi AI',
-                      style:
-                          TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
-                      overflow: TextOverflow.ellipsis),
-                  Text('Your medicine companion',
-                      style: TextStyle(
-                          fontSize: 13, color: AppTokens.softText(context)),
-                      overflow: TextOverflow.ellipsis),
-                ]),
-          ),
-          MockBadge(connected: c.connectedAiActive, locale: c.locale),
-        ]),
+        title: LayoutBuilder(builder: (context, constraints) {
+          final narrow = constraints.maxWidth < 340;
+          return Row(children: [
+            const BrandMark(size: 38),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                  key: const ValueKey('chat-app-name'),
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text('Aushadhi AI',
+                        style: TextStyle(
+                            fontSize: 18, fontWeight: FontWeight.w800),
+                        overflow: TextOverflow.ellipsis),
+                    if (!narrow)
+                      Text('Your medicine companion',
+                          style: TextStyle(
+                              fontSize: 13,
+                              color: AppTokens.softText(context)),
+                          overflow: TextOverflow.ellipsis),
+                  ]),
+            ),
+            MockBadge(connected: c.connectedAiActive, locale: c.locale),
+          ]);
+        }),
         actions: [
           TextButton.icon(
             onPressed: c.pendingDraft == null ? null : _openReview,
@@ -467,7 +472,7 @@ class _ChatScreenState extends State<ChatScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       const Text(
-                          'Recording saved on this phone only — nothing sent yet.',
+                          'Recording saved on this phone. Not transcribed or sent yet — tap “Send for check” to process it, or Delete.',
                           style: TextStyle(
                               fontSize: 15, fontWeight: FontWeight.w700)),
                       const SizedBox(height: 8),
@@ -793,6 +798,26 @@ class _Bubble extends StatelessWidget {
                         child: Text(choice.label,
                             style: const TextStyle(fontSize: 17)),
                       ),
+              ),
+              const SizedBox(height: 10),
+            ],
+          ],
+          // V1.5 ambiguity choices (latest partial bubble only):
+          // targeted resolution, never generic failure.
+          if (!isUser && kind == 'clarify' && showCapturePrompt &&
+              hasDoseAmbiguity(text)) ...[
+            const SizedBox(height: 12),
+            for (final choice in ambiguityChoices(controller.locale)) ...[
+              SizedBox(
+                width: double.infinity,
+                height: 56,
+                child: OutlinedButton(
+                  onPressed: onQuickReply == null
+                      ? null
+                      : () => onQuickReply!(choice.send),
+                  child: Text(choice.label,
+                      style: const TextStyle(fontSize: 17)),
+                ),
               ),
               const SizedBox(height: 10),
             ],

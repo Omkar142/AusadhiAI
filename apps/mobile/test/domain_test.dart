@@ -704,6 +704,41 @@ void main() {
     });
   });
 
+  group('V1.5 conversation intelligence', () {
+    test('greetings and acknowledgements are conversation, not extraction', () {
+      expect(classifyIntent('Hi'), ChatIntent.greeting);
+      expect(classifyIntent('hello'), ChatIntent.greeting);
+      expect(classifyIntent('Namaste'), ChatIntent.greeting);
+      expect(classifyIntent('namaskar'), ChatIntent.greeting);
+      expect(classifyIntent('ok'), ChatIntent.acknowledge);
+      expect(classifyIntent('achha'), ChatIntent.acknowledge);
+      expect(classifyIntent('thik achi'), ChatIntent.acknowledge);
+      expect(greetingText('en'), contains('Namaste'));
+      expect(greetingText('onglish'), contains('Namaskar'));
+    });
+
+    test('complex Roman Odia multi-medicine input is partial capture, not failure', () {
+      const text =
+          'Mun kahili 3 ta tablet khali petare gote, khai sarila pare jhada pain 2 ta aau peta kata pain gote, sabu dosage 2 ta.';
+      expect(classifyIntent(text), ChatIntent.capture);
+      final mentions = medicineMentions(text);
+      expect(mentions.length, greaterThanOrEqualTo(2),
+          reason: 'separate purposes must become separate unconfirmed mentions');
+      expect(mentions.map((m) => m.purpose), containsAll(['fasting', 'loose_motion', 'stomach_pain']));
+      // Ambiguity: "sabu dosage 2 ta" — per-dose vs twice-daily unresolved.
+      expect(hasDoseAmbiguity(text), isTrue);
+      expect(ambiguityChoices('onglish').map((c) => c.label),
+          containsAll(['Dinaku dui thara', 'Eka tharare dui tablet', 'Mu jani nahi']));
+    });
+
+    test('recall and topic-switch intents are distinct from capture', () {
+      expect(classifyIntent('moro medicine list kan achi?'), ChatIntent.recall);
+      expect(classifyIntent('What medicines have I saved?'), ChatIntent.recall);
+      expect(classifyIntent('kan karibi?'), ChatIntent.general);
+      expect(classifyIntent('pare kahibi, ebe chhadau'), ChatIntent.topicSwitch);
+    });
+  });
+
   group('encrypted vault', () {
     test('round-trip hides plaintext and detects tampering', () async {
       final store = MemoryByteStore();

@@ -196,6 +196,74 @@ bool _userMessageKept(AppController c, String text) => c.messages
     .any((m) => m['role'] == 'user' && m['text'] == text);
 
 void main() {
+  group('V1.5 conversational routing', () {
+    test('greeting replies naturally with zero analyze calls and no draft', () async {
+      var analyzeCalls = 0;
+      final h = await _gatewayController(
+        handler: (req) async {
+          if (req.url.path == '/v1/analyze') {
+            analyzeCalls++;
+            final body = jsonDecode(req.body) as Map<String, dynamic>;
+            return http.Response(
+                jsonEncode(_proposalJson('text:${body['request_id']}')), 200);
+          }
+          return _enrollOk(req);
+        },
+      );
+      expect(await h.controller.connectGateway('invite-1234567890'), isTrue);
+      final afterConnect = analyzeCalls;
+      await h.controller.sendText('Hi');
+      expect(analyzeCalls, afterConnect,
+          reason: 'greetings must never reach medication extraction');
+      expect(h.controller.pendingDraft, isNull);
+      expect(_lastAssistantText(h.controller), contains('Namaste'));
+    });
+
+    test('topic switch preserves the active draft untouched', () async {
+      final h = await _gatewayController(
+        handler: (req) async {
+          if (req.url.path == '/v1/analyze') {
+            final body = jsonDecode(req.body) as Map<String, dynamic>;
+            return http.Response(
+                jsonEncode(_proposalJson('text:${body['request_id']}')), 200);
+          }
+          return _enrollOk(req);
+        },
+      );
+      expect(await h.controller.connectGateway('invite-1234567890'), isTrue);
+      await h.controller.sendText('Zorvax 250 mg daily');
+      final before = h.controller.pendingDraft;
+      expect(before, isNotNull);
+      await h.controller.sendText('pare kahibi, ebe chhadau');
+      expect(h.controller.pendingDraft, same(before),
+          reason: 'switching topics must not destroy the active draft');
+      expect(_lastAssistantText(h.controller), isNot(contains('couldn’t turn')));
+    });
+
+    test('multi-medicine Odia input queues separate unconfirmed drafts', () async {
+      final h = await _gatewayController(
+        handler: (req) async {
+          if (req.url.path == '/v1/analyze') {
+            final body = jsonDecode(req.body) as Map<String, dynamic>;
+            return http.Response(
+                jsonEncode(_proposalJson('text:${body['request_id']}')), 200);
+          }
+          return _enrollOk(req);
+        },
+      );
+      expect(await h.controller.connectGateway('invite-1234567890'), isTrue);
+      await h.controller.sendText(
+          'Mun kahili 3 ta tablet khali petare gote, khai sarila pare jhada pain 2 ta aau peta kata pain gote, sabu dosage 2 ta.');
+      expect(h.controller.queuedDrafts.length, greaterThanOrEqualTo(2),
+          reason: 'each purpose keeps its own draft identity');
+      expect(h.controller.pendingDraft, isNotNull);
+      expect(h.controller.canConfirm, isFalse,
+          reason: 'unconfirmed mentions must never auto-confirm');
+      expect(_lastAssistantText(h.controller), contains('bujhiparili'),
+          reason: 'partial understanding acknowledged in Onglish');
+    });
+  });
+
   group('adversarial gateway proposals never auto-confirm', () {
     test('injection-style proposal with conflicting identity is blocked', () async {
       final h = await _gatewayController(
