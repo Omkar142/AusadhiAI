@@ -16,6 +16,40 @@ class AppTokens {
   static const mintSoft = Color(0xFFF2F9F5);
   static const ink = Color(0xFF122B23);
   static const inkSoft = Color(0xFF4A5D55);
+  // Dark-mode readable variants (V1.4 audit): deep greens vanish on
+  // dark surfaces — use bright mint accents + pale soft text instead.
+  static const emeraldBright = Color(0xFF3ECF9E);
+  static const inkSoftDark = Color(0xFFB9CFC4);
+  static const mintDark = Color(0xFF1E3A2E);
+  static const mintSoftDark = Color(0xFF22382F);
+
+  /// Accent readable on the current background (bright in dark mode).
+  static Color accent(BuildContext context) =>
+      Theme.of(context).brightness == Brightness.dark
+          ? emeraldBright
+          : emerald;
+
+  /// Strong accent readable on the current background.
+  static Color accentStrong(BuildContext context) =>
+      Theme.of(context).brightness == Brightness.dark
+          ? emeraldBright
+          : emeraldDeep;
+
+  /// Secondary text readable on the current background.
+  static Color softText(BuildContext context) =>
+      Theme.of(context).brightness == Brightness.dark
+          ? inkSoftDark
+          : inkSoft;
+
+  /// Soft card fill (mint in light, deep green-grey in dark).
+  static Color softFill(BuildContext context) =>
+      Theme.of(context).brightness == Brightness.dark
+          ? mintSoftDark
+          : mintSoft;
+
+  /// Chip/card mint fill (dark-aware).
+  static Color mintFill(BuildContext context) =>
+      Theme.of(context).brightness == Brightness.dark ? mintDark : mint;
   static const bgDark = Color(0xFF0C1210);
   static const surfaceDark = Color(0xFF18211D);
   static const amber = Color(0xFFC07A12);
@@ -89,25 +123,30 @@ ThemeData buildTheme(Brightness brightness, {bool highContrast = false}) {
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: OutlinedButton.styleFrom(
         minimumSize: const Size(AppTokens.minTouch, AppTokens.minTouch),
-        foregroundColor: AppTokens.emeraldDeep,
-        side: const BorderSide(color: AppTokens.emerald, width: 1.4),
+        foregroundColor: dark ? AppTokens.emeraldBright : AppTokens.emeraldDeep,
+        side: BorderSide(
+            color: dark ? AppTokens.emeraldBright : AppTokens.emerald,
+            width: 1.4),
         textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
       ),
     ),
     chipTheme: ChipThemeData(
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
-      selectedColor: AppTokens.emerald.withValues(alpha: 0.16),
+      selectedColor: AppTokens.emerald.withValues(alpha: dark ? 0.28 : 0.16),
+      labelStyle: TextStyle(color: dark ? const Color(0xFFE9F0EC) : null),
+      secondaryLabelStyle:
+          TextStyle(color: dark ? const Color(0xFFE9F0EC) : null),
     ),
     navigationBarTheme: NavigationBarThemeData(
       backgroundColor: dark ? AppTokens.surfaceDark : Colors.white,
-      indicatorColor: AppTokens.emerald.withValues(alpha: 0.14),
+      indicatorColor: AppTokens.emerald.withValues(alpha: dark ? 0.26 : 0.14),
       elevation: 0,
       labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
       iconTheme: WidgetStateProperty.resolveWith((states) => IconThemeData(
           color: states.contains(WidgetState.selected)
-              ? AppTokens.emeraldDeep
-              : AppTokens.inkSoft,
+              ? (dark ? AppTokens.emeraldBright : AppTokens.emeraldDeep)
+              : (dark ? AppTokens.inkSoftDark : AppTokens.inkSoft),
           size: 25)),
     ),
     inputDecorationTheme: InputDecorationTheme(
@@ -118,7 +157,9 @@ ThemeData buildTheme(Brightness brightness, {bool highContrast = false}) {
       filled: true,
       fillColor: dark ? AppTokens.surfaceDark : Colors.white,
       contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-      hintStyle: TextStyle(color: AppTokens.inkSoft.withValues(alpha: 0.75)),
+      hintStyle: TextStyle(
+          color: (dark ? AppTokens.inkSoftDark : AppTokens.inkSoft)
+              .withValues(alpha: 0.85)),
     ),
     switchTheme: SwitchThemeData(
       thumbColor: WidgetStateProperty.resolveWith((states) =>

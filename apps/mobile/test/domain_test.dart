@@ -680,6 +680,30 @@ void main() {
     });
   });
 
+  group('V1.4 intent routing', () {
+    test('uncertain Odia statements route to clarification, not dose capture', () {
+      expect(classifyIntent('moro dosage confirmed nahin photo v nahin ausadh ra'),
+          ChatIntent.clarification);
+      expect(classifyIntent('mu janini'), ChatIntent.clarification);
+      expect(classifyIntent('moro idea nahin'), ChatIntent.clarification);
+      expect(classifyIntent('she kahile gas medicine jhaada pain medicine peta katiba pain medicine, mun janinichi kouta kan bas reminder darkaar'),
+          ChatIntent.clarification);
+      expect(classifyIntent('Dolo khaibi'), ChatIntent.capture);
+      expect(classifyIntent('Metformin 500 mg daily'), ChatIntent.capture);
+      expect(classifyIntent('kan karibi?'), ChatIntent.general);
+      expect(classifyIntent('moro medicine ra naam jana nahi'), ChatIntent.clarification);
+    });
+
+    test('clarification offer text mirrors style and never guesses dose', () {
+      final onglish = clarificationOfferText('onglish');
+      expect(onglish, contains('guess karibini'));
+      expect(onglish, contains('reminder rakhibi'));
+      final hinglish = clarificationOfferText('hinglish');
+      expect(hinglish, contains('guess nahi'));
+      expect(clarificationOfferText('en'), contains('guess'));
+    });
+  });
+
   group('encrypted vault', () {
     test('round-trip hides plaintext and detects tampering', () async {
       final store = MemoryByteStore();

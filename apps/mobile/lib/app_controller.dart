@@ -743,6 +743,18 @@ class AppController extends ChangeNotifier {
 
   Future<void> sendText(String text) async {
     if (activeProfileId == null || text.trim().isEmpty) return;
+    // Clarification-reminder choices (mockup buttons): local handling,
+    // zero AI tokens, never a medication alarm.
+    if (text.trim() == '__clarify_reminder__') {
+      await _storeTextEvidence(text.trim());
+      await scheduleClarificationReminder();
+      return;
+    }
+    if (text.trim() == '__clarify_later__') {
+      await _storeTextEvidence(text.trim());
+      await noteClarificationUnknown();
+      return;
+    }
     // Spoken "I don't know" in any style ("mu janini", "mujhe nahi
     // pata", typed or tapped) is a clarification answer, NEVER a
     // medication instruction: record it, reply in the user's style,
@@ -752,6 +764,20 @@ class AppController extends ChangeNotifier {
       final style = replyLocaleWithContinuity(text, locale, _lastReplyStyle);
       _lastReplyStyle = style;
       await _appendAssistant(clarifyDoneText(style), 'clarify_done');
+      pendingEvidenceId = evId;
+      await _refreshViews();
+      notifyListeners();
+      return;
+    }
+    // V1.4 uncertainty routing: statements like "dosage confirmed
+    // nahin, photo bi nahin" mean the USER doesn't know yet — offer a
+    // separate clarification reminder, never dose-time chips or a
+    // guessed schedule. Zero AI tokens; safety guardrails unchanged.
+    if (classifyIntent(text) == ChatIntent.clarification) {
+      final evId = await _storeTextEvidence(text.trim());
+      final style = replyLocaleWithContinuity(text, locale, _lastReplyStyle);
+      _lastReplyStyle = style;
+      await _appendAssistant(clarificationOfferText(style), 'clarify_offer');
       pendingEvidenceId = evId;
       await _refreshViews();
       notifyListeners();
@@ -1627,6 +1653,45 @@ class AppController extends ChangeNotifier {
   void cancelPending() {
     _analyzeGen++;
     notice = 'Cancelled — nothing was saved from that try.';
+    notifyListeners();
+  }
+
+  /// Separate clarification reminder (V1.4): reminds the user to ask
+  /// the pharmacist — NEVER a medication-taking alarm. Uses a fixed
+  /// daily 09:00 device-local alarm with its own request code range,
+  /// cancelled when a real medication draft confirms.
+  Future<void> scheduleClarificationReminder() async {
+    final now = DateTime.now();
+    var when = DateTime(now.year, now.month, now.day, 9);
+    if (!when.isAfter(now)) when = when.add(const Duration(days: 1));
+    final epoch = when.millisecondsSinceEpoch;
+    final ok = await alarms.schedule(AlarmSpec(
+      requestCode: 99001,
+      occurrenceKey: 'clarification-reminder',
+      epochMillis: epoch,
+      title: alarmNotificationTitle(''),
+      body: alarmNotificationBody('', locale),
+    ));
+    final style = _lastReplyStyle ?? locale;
+    await _appendAssistant(
+      ok
+          ? styleText(
+              style,
+              'Done — I’ll remind you tomorrow at 9:00 AM to confirm the instructions with your pharmacist.',
+              'ठीक है — मैं कल सुबह 9 बजे आपको फार्मासिस्ट से निर्देश पुष्टि करने के लिए याद दिलाऊंगा।',
+              'Thik hai — main kal subah 9 baje aapko pharmacist se instructions confirm karne ke liye yaad dilaunga.',
+              'Thik achi — mu kal sakalu 9 ta re apananku pharmacist nka tharu instructions confirm kariba pain mone paidebi.',
+            )
+          : styleText(
+              style,
+              'Sorry, I couldn’t set that reminder right now. Your draft is saved in Review.',
+              'माफ़ कीजिए, मैं अभी वह रिमाइंडर सेट नहीं कर पाया। आपका ड्राफ्ट Review में सहेजा है।',
+              'Sorry, main abhi woh reminder set nahi kar paya. Aapka draft Review mein save hai.',
+              'Dukkhita, mu ebe sehi reminder set kariparini. Apananka draft Review re save achi.',
+            ),
+      'clarify_done',
+    );
+    await _refreshViews();
     notifyListeners();
   }
 

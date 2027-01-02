@@ -89,6 +89,63 @@ bool isDontKnowText(String text) {
   return phrases.any(t.contains);
 }
 
+/// V1.4 context-aware intent routing (deterministic, local, zero tokens).
+/// Uncertainty statements ("dosage confirmed nahin", "photo bi nahin",
+/// "naam jana nahi") must route to clarification — never to dose-time
+/// quick replies or a guessed schedule.
+enum ChatIntent { capture, clarification, general }
+
+ChatIntent classifyIntent(String userText) {
+  final t = userText.trim().toLowerCase();
+  if (t.isEmpty) return ChatIntent.general;
+  if (isDontKnowText(t)) return ChatIntent.clarification;
+  const uncertainPhrases = [
+    'confirmed nahin', 'confirmed nahi', 'confirm nahin', 'confirm nahi',
+    'photo v nahin', 'photo bi nahin', 'photo nahin', 'photo nahi',
+    'naam jana nahi', 'naam jana nahin', 'jana nahi', 'jana nahin',
+    'kouta kan', 'konta kan', 'janinichi', 'janini nahi',
+    'dose jana nahi', 'dosage confirmed',
+  ];
+  if (uncertainPhrases.any(t.contains)) return ChatIntent.clarification;
+  // Dose-bearing captures: quantity/unit/time words or strength pattern.
+  if (RegExp(r'\b(mg|ml|goli|tablet|capsule|khaibi|khaiba|neba|lena|khaana|khane)\b')
+          .hasMatch(t) ||
+      RegExp(r'\d+\s*(mg|ml)\b').hasMatch(t)) {
+    return ChatIntent.capture;
+  }
+  return ChatIntent.general;
+}
+
+/// Empathetic clarification offer (mockup-approved shape, native review
+/// pending). Never guesses a dose/time; offers a separate clarification
+/// reminder instead.
+String clarificationOfferText(String locale) => _style(
+      locale,
+      'That’s okay — no problem. I understood you don’t yet know the medicine name and dose. '
+      'I won’t guess the medicine time. Shall I set a reminder to confirm the instructions with your pharmacist?',
+      'ठीक है — कोई बात नहीं। मैंने समझा कि आपको अभी दवा का नाम और खुराक नहीं पता। '
+      'मैं दवा का समय अंदाज़ा नहीं लगाऊंगा। क्या मैं फार्मासिस्ट से निर्देश पुष्टि करने का रिमाइंडर लगा दूं?',
+      'Thik hai, koi baat nahi. Maine samjha aapko abhi dawa ka naam aur dose nahi pata. '
+      'Main dawa ka time guess nahi karunga. Kya main pharmacist se instructions confirm karne ka reminder laga dun?',
+      'Thik achhi, kichi asubidha nahi. Apananku medicine ra nama au dose jana nahi boli mu bujhiparili. '
+      'Mu medicine nebara samaya guess karibini. Pharmacist nka tharu instructions confirm kariba pain reminder rakhibi ki?',
+    );
+
+/// Choices offered after an uncertainty statement: set a separate
+/// clarification reminder now, or confirm later. Never dose times.
+List<({String label, String send})> clarificationChoices(String locale) => [
+      (
+        label: _style(locale, 'Yes, remind me to confirm', 'हां, याद दिलाएं',
+            'Han, reminder rakha', 'Han, reminder rakha'),
+        send: '__clarify_reminder__',
+      ),
+      (
+        label: _style(locale, 'I’ll confirm later', 'बाद में पुष्टि करूंगा',
+            'Pare confirm karibi', 'Pare confirm karibi'),
+        send: '__clarify_later__',
+      ),
+    ];
+
 /// Localized reply when no medication note could be formed yet.
 /// Mirrors the user's style instead of always answering in English.
 String couldNotTurnText(String locale) => _style(

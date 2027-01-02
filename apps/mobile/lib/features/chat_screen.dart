@@ -249,8 +249,10 @@ class _ChatScreenState extends State<ChatScreen> {
                       style:
                           TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
                       overflow: TextOverflow.ellipsis),
-                  const Text('Your medicine companion',
-                      style: TextStyle(fontSize: 13, color: AppTokens.inkSoft)),
+                  Text('Your medicine companion',
+                      style: TextStyle(
+                          fontSize: 13, color: AppTokens.softText(context)),
+                      overflow: TextOverflow.ellipsis),
                 ]),
           ),
           MockBadge(connected: c.connectedAiActive, locale: c.locale),
@@ -488,9 +490,15 @@ class _ChatScreenState extends State<ChatScreen> {
               ),
             ),
           ),
+        // Quick replies live ONLY while the latest assistant message
+        // is still an open clarification. Once the conversation moves
+        // on (missed-dose answer, saved, error…), stale chips vanish.
         if (c.pendingDraft != null &&
             !_recording &&
-            c.pendingBlockers.isNotEmpty) ...[
+            c.pendingBlockers.isNotEmpty &&
+            msgs.isNotEmpty &&
+            msgs.last['role'] == 'assistant' &&
+            msgs.last['kind'] == 'clarify') ...[
           Builder(builder: (context) {
             List<({String label, String send})> replies = const [];
             for (final blocker in c.pendingBlockers) {
@@ -501,51 +509,30 @@ class _ChatScreenState extends State<ChatScreen> {
             return Padding(
               key: const ValueKey('quick-replies-row'),
               padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
+              child: Wrap(
+                spacing: 10,
+                runSpacing: 10,
                 children: [
-                  Wrap(
-                    spacing: 10,
-                    runSpacing: 10,
-                    children: [
-                      for (final chip in replies.take(3))
-                        SizedBox(
-                          height: 56,
-                          child: ActionChip(
-                            label: Text(chip.label,
-                                style: const TextStyle(fontSize: 17)),
-                            onPressed: _busy
-                                ? null
-                                : () async {
-                                    setState(() => _busy = true);
-                                    await c.sendText(chip.send);
-                                    if (mounted) {
-                                      setState(() => _busy = false);
-                                    }
-                                    _scrollDown();
-                                  },
-                          ),
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  SizedBox(
-                    height: 56,
-                    child: OutlinedButton(
-                      onPressed: _busy
-                          ? null
-                          : () async {
-                              setState(() => _busy = true);
-                              // Send the localized phrase so tapped and
-                              // typed don't-know answers behave alike.
-                              await c.sendText(replies.last.send);
-                              if (mounted) setState(() => _busy = false);
-                              _scrollDown();
-                            },
-                      child: Text(replies.last.label,
-                          style: const TextStyle(fontSize: 17)),
+                  // ALL chips incl. don't-know (last) — one row, no
+                  // duplicate full-width button (reviewer P0).
+                  for (final chip in replies)
+                    SizedBox(
+                      height: 56,
+                      child: ActionChip(
+                        label: Text(chip.label,
+                            style: const TextStyle(fontSize: 17)),
+                        onPressed: _busy
+                            ? null
+                            : () async {
+                                setState(() => _busy = true);
+                                await c.sendText(chip.send);
+                                if (mounted) {
+                                  setState(() => _busy = false);
+                                }
+                                _scrollDown();
+                              },
+                      ),
                     ),
-                  ),
                 ],
               ),
             );
@@ -771,7 +758,7 @@ class _Bubble extends StatelessWidget {
               : Border.all(
                   color: isAlert
                       ? AppTokens.amber.withValues(alpha: 0.5)
-                      : AppTokens.emerald.withValues(alpha: 0.14)),
+                      : AppTokens.accent(context).withValues(alpha: 0.22)),
         ),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           if (kind == 'photo' && evidenceId != null)
@@ -782,6 +769,34 @@ class _Bubble extends StatelessWidget {
             Text(text,
                 style: TextStyle(
                     color: isUser ? Colors.white : null, fontSize: 15.5, height: 1.42)),
+          // Clarification offer (V1.4): mockup buttons — set a separate
+          // clarification reminder, or confirm later. Only on the
+          // latest offer bubble (no stale actions).
+          if (!isUser && kind == 'clarify_offer' && showCapturePrompt) ...[
+            const SizedBox(height: 12),
+            for (final choice in clarificationChoices(controller.locale)) ...[
+              SizedBox(
+                width: double.infinity,
+                height: 56,
+                child: choice.send == '__clarify_reminder__'
+                    ? FilledButton(
+                        onPressed: onQuickReply == null
+                            ? null
+                            : () => onQuickReply!(choice.send),
+                        child: Text(choice.label,
+                            style: const TextStyle(fontSize: 17)),
+                      )
+                    : OutlinedButton(
+                        onPressed: onQuickReply == null
+                            ? null
+                            : () => onQuickReply!(choice.send),
+                        child: Text(choice.label,
+                            style: const TextStyle(fontSize: 17)),
+                      ),
+              ),
+              const SizedBox(height: 10),
+            ],
+          ],
           if (!isUser &&
               kind == 'clarify' &&
               controller.pendingDraft != null) ...[
@@ -794,10 +809,10 @@ class _Bubble extends StatelessWidget {
                 key: const ValueKey('capture-prompt-card'),
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(
-                  color: AppTokens.mintSoft,
+                  color: AppTokens.softFill(context),
                   borderRadius: BorderRadius.circular(18),
                   border: Border.all(
-                      color: AppTokens.emerald.withValues(alpha: 0.16)),
+                      color: AppTokens.accent(context).withValues(alpha: 0.25)),
                 ),
                 child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -811,7 +826,7 @@ class _Bubble extends StatelessWidget {
                         style: TextStyle(
                             fontSize: 14.5,
                             height: 1.4,
-                            color: AppTokens.inkSoft),
+                            color: AppTokens.softText(context)),
                       ),
                       const SizedBox(height: 12),
                       Row(children: [
@@ -851,7 +866,7 @@ class _Bubble extends StatelessWidget {
                 label: const Text('Review & complete'),
                 style: TextButton.styleFrom(
                   minimumSize: const Size(48, 48),
-                  foregroundColor: AppTokens.emeraldDeep,
+                  foregroundColor: AppTokens.accentStrong(context),
                 ),
               ),
             ),
@@ -1141,7 +1156,8 @@ class _Composer extends StatelessWidget {
         decoration: BoxDecoration(
           color: theme.colorScheme.surface,
           borderRadius: BorderRadius.circular(32),
-          border: Border.all(color: AppTokens.emerald.withValues(alpha: 0.18)),
+          border: Border.all(
+              color: AppTokens.accent(context).withValues(alpha: 0.3)),
           boxShadow: [
             BoxShadow(
                 color: Colors.black.withValues(alpha: 0.06),
