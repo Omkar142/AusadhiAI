@@ -802,25 +802,18 @@ class _Bubble extends StatelessWidget {
               const SizedBox(height: 10),
             ],
           ],
-          // V1.5 ambiguity choices (latest partial bubble only):
-          // targeted resolution, never generic failure.
-          if (!isUser && kind == 'clarify' && showCapturePrompt &&
-              hasDoseAmbiguity(text)) ...[
+          // V1.5 partial-understanding card (latest clarify only,
+          // mockup-exact): unconfirmed purpose rows + targeted
+          // ambiguity choices + safety footer. Never merged/confirmed.
+          if (!isUser &&
+              kind == 'clarify' &&
+              showCapturePrompt &&
+              controller.queuedDrafts.isNotEmpty) ...[
             const SizedBox(height: 12),
-            for (final choice in ambiguityChoices(controller.locale)) ...[
-              SizedBox(
-                width: double.infinity,
-                height: 56,
-                child: OutlinedButton(
-                  onPressed: onQuickReply == null
-                      ? null
-                      : () => onQuickReply!(choice.send),
-                  child: Text(choice.label,
-                      style: const TextStyle(fontSize: 17)),
-                ),
-              ),
-              const SizedBox(height: 10),
-            ],
+            _PartialCard(
+              controller: controller,
+              onChoice: onQuickReply,
+            ),
           ],
           if (!isUser &&
               kind == 'clarify' &&
@@ -907,6 +900,121 @@ class _Bubble extends StatelessWidget {
               ),
             ),
         ]),
+      ),
+    );
+  }
+}
+
+/// Mockup-exact partial-understanding card: purpose rows with amber
+/// Unconfirmed pills, targeted ambiguity buttons, safety footer.
+/// Drafts behind it stay unconfirmed — nothing activates from taps
+/// except recorded clarification answers.
+class _PartialCard extends StatelessWidget {
+  const _PartialCard({required this.controller, this.onChoice});
+  final AppController controller;
+  final void Function(String send)? onChoice;
+
+  @override
+  Widget build(BuildContext context) {
+    final drafts = [
+      if (controller.pendingDraft != null) controller.pendingDraft!,
+      ...controller.queuedDrafts,
+    ];
+    final locale = controller.locale;
+    return Container(
+      key: const ValueKey('partial-card'),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: AppTokens.softFill(context),
+        borderRadius: BorderRadius.circular(18),
+        border:
+            Border.all(color: AppTokens.accent(context).withValues(alpha: 0.25)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final d in drafts)
+            Container(
+              margin: const EdgeInsets.only(bottom: 8),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(
+                color: Theme.of(context).cardColor,
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: Row(children: [
+                Icon(Icons.link_rounded,
+                    size: 16, color: AppTokens.accent(context)),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    d.fields.medicineLabel ?? 'Medicine',
+                    style: const TextStyle(
+                        fontSize: 15.5, fontWeight: FontWeight.w600),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: AppTokens.amber.withValues(alpha: 0.18),
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: Text(
+                    styleText(locale, 'Unconfirmed', 'अपू पुष्टि',
+                        'Unconfirmed', 'Unconfirmed'),
+                    style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w800,
+                        color: AppTokens.amber),
+                  ),
+                ),
+              ]),
+            ),
+          const SizedBox(height: 4),
+          for (final choice in ambiguityChoices(locale)) ...[
+            SizedBox(
+              width: double.infinity,
+              height: 56,
+              child: OutlinedButton(
+                onPressed:
+                    onChoice == null ? null : () => onChoice!(choice.send),
+                child: Text(choice.label,
+                    style: const TextStyle(fontSize: 17)),
+              ),
+            ),
+            const SizedBox(height: 10),
+          ],
+          SizedBox(
+            width: double.infinity,
+            height: 56,
+            child: OutlinedButton(
+              onPressed: onChoice == null
+                  ? null
+                  : () => onChoice!('Alaga instructions achhi'),
+              child: Text(
+                styleText(locale, 'There are different instructions',
+                    'अलग निर्देश हैं', 'Alaga instructions achhi',
+                    'Alaga instructions achhi'),
+                style: const TextStyle(fontSize: 17),
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+          Text(
+            styleText(
+              locale,
+              'Medicine identity and instructions must be clarified before medication reminders are activated.',
+              'दवा रिमाइंडर चालू करने से पहले पहचान और निर्देश स्पष्ट करने होंगे।',
+              'Medicine identity au instructions must be clarified before medication reminders activate.',
+              'Medicine identity au instructions spashta nahale medication reminders activate heba nahi.',
+            ),
+            style: TextStyle(
+                fontSize: 13,
+                height: 1.4,
+                color: AppTokens.softText(context)),
+          ),
+        ],
       ),
     );
   }

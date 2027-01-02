@@ -677,6 +677,25 @@ void main() {
     expect(opened, isTrue);
   });
 
+  testWidgets('multi-medicine clarify shows Unconfirmed partial card (mockup balance)',
+      (tester) async {
+    final c = await _controller(FakeAlarmScheduler());
+    await c.completeOnboarding('Test User', 'en');
+    await c.sendText(
+        'Mun kahili 3 ta tablet khali petare gote, khai sarila pare jhada pain 2 ta aau peta kata pain gote, sabu dosage 2 ta.');
+    await tester.pumpWidget(MaterialApp(home: ChatScreen(controller: c)));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('partial-card')), findsOneWidget,
+        reason: 'mockup partial-understanding card must render');
+    expect(find.text('Unconfirmed'), findsWidgets);
+    // User locale is en in this fixture; Roman labels are asserted in
+    // domain tests (ambiguityChoices locality) + live Onglish flow.
+    expect(find.text('Twice a day'), findsWidgets);
+    expect(find.text('Two tablets at once'), findsWidgets);
+    expect(find.textContaining('must be clarified'), findsWidgets);
+  });
+
   testWidgets('composer offers frictionless local recording (big stop bar)',
       (tester) async {
     final c = await _controller(FakeAlarmScheduler());

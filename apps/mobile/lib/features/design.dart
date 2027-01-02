@@ -134,9 +134,16 @@ ThemeData buildTheme(Brightness brightness, {bool highContrast = false}) {
     chipTheme: ChipThemeData(
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
       selectedColor: AppTokens.emerald.withValues(alpha: dark ? 0.28 : 0.16),
-      labelStyle: TextStyle(color: dark ? const Color(0xFFE9F0EC) : null),
-      secondaryLabelStyle:
-          TextStyle(color: dark ? const Color(0xFFE9F0EC) : null),
+      checkmarkColor: dark ? AppTokens.emeraldBright : AppTokens.emeraldDeep,
+      labelStyle: TextStyle(
+          color: dark ? const Color(0xFFE9F0EC) : AppTokens.ink,
+          fontSize: 16,
+          fontWeight: FontWeight.w600),
+      secondaryLabelStyle: TextStyle(
+          color: dark ? const Color(0xFFE9F0EC) : AppTokens.ink),
+      side: BorderSide(
+          color: (dark ? AppTokens.emeraldBright : AppTokens.emerald)
+              .withValues(alpha: 0.35)),
     ),
     navigationBarTheme: NavigationBarThemeData(
       backgroundColor: dark ? AppTokens.surfaceDark : Colors.white,
