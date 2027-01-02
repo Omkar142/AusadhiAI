@@ -194,7 +194,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     color: AppTokens.emerald),
                 title: const Text('Your medicines stay on this phone'),
                 subtitle: Text(c.connectedAiActive
-                    ? 'No account is needed. Only messages, photos, or recordings you send for analysis leave this phone — see Connected AI below.'
+                    ? 'No account is needed. Only messages, photos, or recordings you send for analysis leave this phone — see Aushadhi Saathi below.'
                     : 'No account is needed. Nothing is uploaded in this demo.'),
               ),
               ListTile(
@@ -255,7 +255,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
             ]),
           ),
-          const SectionTitle('Connected AI (owner-authorized)'),
+          const SectionTitle('Aushadhi Saathi (owner-authorized)'),
           Card(
             child: Padding(
               padding: const EdgeInsets.all(16),
@@ -265,7 +265,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   const Row(children: [
                     Icon(Icons.cloud_outlined, color: AppTokens.emerald),
                     SizedBox(width: 8),
-                    Text('Connected AI',
+                    Text('Aushadhi Saathi',
                         style:
                             TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
                   ]),
@@ -283,7 +283,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   if (c.gateway == null) ...[
                     const SizedBox(height: 10),
                     const Text(
-                      'This build is on-device only — connected AI is not configured.',
+                      'This build is on-device only — Aushadhi Saathi is not configured.',
                       style: TextStyle(color: AppTokens.inkSoft, height: 1.45),
                     ),
                   ] else if (c.connectedAiActive) ...[
@@ -371,7 +371,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                 messenger.showSnackBar(
                                   const SnackBar(
                                       content: Text(
-                                          'Connected AI on. New analyses now use the gateway.')),
+                                          'Aushadhi Saathi on. New analyses now use the gateway.')),
                                 );
                               }
                             }
@@ -408,8 +408,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ListTile(
                 title: const Text('Build'),
                 subtitle: Text(c.connectedAiActive
-                    ? 'Connected AI (synthetic study mode) via the owner gateway.\nDisconnect any time to return to the on-device demo.'
-                    : 'On-device demo — simulated AI.\nConnected AI is a separate, owner-authorized step.'),
+                    ? 'Aushadhi Saathi (synthetic study mode) via the owner gateway.\nDisconnect any time to return to the on-device demo.'
+                    : 'On-device demo — simulated AI.\nAushadhi Saathi is a separate, owner-authorized step.'),
               ),
             ]),
           ),

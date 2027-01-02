@@ -191,6 +191,26 @@ class GatewayClient {
     }
   }
 
+  /// Verify a freshly stored token can actually analyze (one tiny
+  /// ping). Prevents the false "Connected" state where enroll succeeds
+  /// but analyze then fails quota/503/token-store on real phones.
+  /// Returns true only on a 200 proposal response.
+  Future<bool> verifyToken() async {
+    try {
+      await analyze(AnalyzeRequest(
+        requestId: 'verify-${DateTime.now().microsecondsSinceEpoch}',
+        draftRevision: 0,
+        evidenceSnapshotId: 'verify-1',
+        localeHint: 'en',
+        text: 'ping',
+        mediaEvidenceIds: const [],
+      ));
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<void> enroll({required String invite, required String deviceId}) async {
     final http.Response res;
     try {

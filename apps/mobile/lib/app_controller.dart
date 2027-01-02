@@ -75,13 +75,14 @@ class AppController extends ChangeNotifier {
   final Future<bool> Function() _requestNotificationPermission;
   String timeZoneId;
 
-  /// Connected-AI enrollment state (template UI text only).
+  /// Aushadhi Saathi (Aushadhi Saathi) enrollment state (template UI text only).
   bool gatewayConnected = false;
   bool gatewayBusy = false;
   String? gatewayError;
 
-  /// True while requests go through the gateway-backed provider.
-  bool get connectedAiActive => ai is GatewayAiProvider;
+  /// True only after a verified analyze ping succeeded (never on
+  /// enroll alone — that was the false-"Connected" bug).
+  bool get connectedAiActive => ai is GatewayAiProvider && gatewayConnected;
 
   /// On-device TTS. Only approved-template text may be synthesized.
   TtsEngine tts = UnsupportedTtsEngine();
@@ -201,13 +202,22 @@ class AppController extends ChangeNotifier {
       error = 'Could not open encrypted local storage. Your data was not changed.';
       debugPrint('init failed: $e');
     }
-    // Restore a previous connected-AI enrollment (token in secure storage).
+    // Restore a previous Aushadhi Saathi enrollment only after a
+    // verify ping proves analyze works (never trust token presence).
     final gw = gateway;
     if (gw != null) {
       try {
         if (await gw.isEnrolled()) {
-          ai = GatewayAiProvider(client: gw);
-          gatewayConnected = true;
+          final ok = await gw.verifyToken();
+          if (ok) {
+            ai = GatewayAiProvider(client: gw);
+            gatewayConnected = true;
+          } else {
+            gatewayConnected = false;
+            gatewayError =
+                'Aushadhi Saathi could not be verified just now. '
+                'You are on the on-device demo — tap Connect AI again when online.';
+          }
         }
       } catch (_) {
         // Token store unavailable: stay on the on-device mock.
@@ -419,7 +429,7 @@ class AppController extends ChangeNotifier {
     notifyListeners();
   }
 
-  // ---- connected AI (owner-authorized gateway) ------------------------------
+  // ---- Aushadhi Saathi (owner-authorized gateway) ------------------------------
 
   static final _deviceIdRe = RegExp(r'^[A-Za-z0-9._-]{8,128}$');
 
@@ -442,7 +452,7 @@ class AppController extends ChangeNotifier {
     final g = gateway;
     if (g == null) {
       gatewayError =
-          'This build is on-device only — connected AI is not configured.';
+          'This build is on-device only — Aushadhi Saathi is not configured.';
       notifyListeners();
       return false;
     }
@@ -460,9 +470,17 @@ class AppController extends ChangeNotifier {
     try {
       final deviceId = await _gatewayDeviceId();
       await g.enroll(invite: trimmed, deviceId: deviceId);
+      final verified = await g.verifyToken();
+      gatewayBusy = false;
+      if (!verified) {
+        gatewayError =
+            'Aushadhi Saathi could not be reached just now (it may be busy). '
+            'Nothing was saved. Please tap Connect again in a moment.';
+        notifyListeners();
+        return false;
+      }
       ai = GatewayAiProvider(client: g);
       gatewayConnected = true;
-      gatewayBusy = false;
       gatewayError = null;
       notifyListeners();
       return true;
@@ -487,7 +505,7 @@ class AppController extends ChangeNotifier {
     final g = gateway;
     if (g == null) {
       gatewayError =
-          'This build works offline only — connected AI is not set up.';
+          'This build works offline only — Aushadhi Saathi is not set up.';
       notifyListeners();
       return false;
     }
@@ -503,14 +521,22 @@ class AppController extends ChangeNotifier {
         if (e.code != 'quick_disabled') rethrow;
         gatewayError =
             'One-tap connect is not switched on yet. Use Settings → '
-            'Connected AI with an invite, or ask the study team.';
+            'Aushadhi Saathi with an invite, or ask the study team.';
         gatewayBusy = false;
+        notifyListeners();
+        return false;
+      }
+      final verified = await g.verifyToken();
+      gatewayBusy = false;
+      if (!verified) {
+        gatewayError =
+            'Aushadhi Saathi could not be reached just now (it may be busy). '
+            'Nothing was saved. Please tap Connect again in a moment.';
         notifyListeners();
         return false;
       }
       ai = GatewayAiProvider(client: g);
       gatewayConnected = true;
-      gatewayBusy = false;
       gatewayError = null;
       notifyListeners();
       return true;
@@ -595,7 +621,7 @@ class AppController extends ChangeNotifier {
       case 'invalid':
         return 'That invite does not look right. Check it and try again.';
       case 'network':
-        return 'Could not reach connected AI. Check your internet connection and try again.';
+        return 'Could not reach Aushadhi Saathi. Check your internet connection and try again.';
       default:
         return 'Could not connect right now. Please try again.';
     }
@@ -612,42 +638,42 @@ class AppController extends ChangeNotifier {
             : '';
     switch (e.code) {
       case 'unauthorized':
-        return 'Connected AI needs to be set up again. Nothing was saved — '
+        return 'Aushadhi Saathi needs to be set up again. Nothing was saved — '
             'your message is kept above. Ask your clinic or the study team '
             'for a new invite, then reconnect in Settings → Advanced.';
       case 'rate_limited':
-        return 'Connected AI is busy right now$wait. Nothing was saved. '
+        return 'Aushadhi Saathi is busy right now$wait. Nothing was saved. '
             'Your message is kept above — tap Retry in a moment.';
       case 'busy':
-        return 'Connected AI is handling too many requests right now. '
+        return 'Aushadhi Saathi is handling too many requests right now. '
             'Nothing was saved — tap Retry in a moment.';
       case 'quota_exceeded':
-        return 'Connected AI has reached its daily limit for this device. '
+        return 'Aushadhi Saathi has reached its daily limit for this device. '
             'Nothing was saved. You can keep using the on-device demo, '
             'or try again tomorrow.';
       case 'too_large':
-        return 'That request is too big for connected AI (text, photo, or '
+        return 'That request is too big for Aushadhi Saathi (text, photo, or '
             'recording is over the limit). Nothing was saved — shorten it '
             'and try again.';
       case 'invalid':
-        return 'Connected AI could not accept that request. Nothing was '
+        return 'Aushadhi Saathi could not accept that request. Nothing was '
             'saved — tap Retry, or reconnect in Settings → Advanced.';
       case 'duplicate_request':
         return 'That request was already received. Nothing new was saved '
             '— tap Retry to send it again.';
       case 'ai_timeout':
-        return 'Connected AI took too long to answer. Nothing was saved. '
+        return 'Aushadhi Saathi took too long to answer. Nothing was saved. '
             'Your message is kept above — tap Retry.';
       case 'network':
-        return 'Could not reach connected AI. Nothing was saved. Your '
+        return 'Could not reach Aushadhi Saathi. Nothing was saved. Your '
             'message is kept above — check your internet connection, then '
             'tap Retry.';
       case 'malformed_output':
-        return 'The connected AI reply was not understandable, so nothing '
+        return 'The Aushadhi Saathi reply was not understandable, so nothing '
             'was saved. Your message is kept above — tap Retry.';
       default:
-        return 'Connected AI is not available right now. Nothing was saved. '
-            'Your message is kept above — tap Retry later.';
+        return 'Aushadhi Saathi is busy right now. Nothing was saved. '
+            'Your message is kept above — tap Retry in a moment.';
     }
   }
 

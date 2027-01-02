@@ -185,7 +185,7 @@ class MockBadge extends StatelessWidget {
               size: 13,
               color: connected ? AppTokens.emeraldDeep : AppTokens.amber),
           const SizedBox(width: 5),
-          Text(connected ? 'Connected AI' : 'Demo build',
+          Text(connected ? 'Aushadhi Saathi' : 'Demo build',
               style: TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w700,

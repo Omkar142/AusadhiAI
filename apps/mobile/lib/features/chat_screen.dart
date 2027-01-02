@@ -284,7 +284,7 @@ class _ChatScreenState extends State<ChatScreen> {
                         if (!mounted) return;
                         setState(() {});
                         _snack(ok
-                            ? 'Connected AI is on. You can now send photo, voice, or text.'
+                            ? 'Aushadhi Saathi is on. You can now send photo, voice, or text.'
                             : (c.gatewayError ??
                                 'Could not connect yet — check internet and try again.'));
                       },

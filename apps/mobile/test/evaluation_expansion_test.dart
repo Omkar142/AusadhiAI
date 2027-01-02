@@ -141,7 +141,22 @@ Future<_Harness> _gatewayController({
     baseUrl: _base,
     tokenStore: tokenStore,
     mediaResolver: (id) => c.resolveEvidence(id),
-    httpClient: MockClient(handler),
+    httpClient: MockClient((req) async {
+      // Connect now verify-pings; succeed pings centrally so each
+      // test's handler only scripts the real message responses.
+      if (req.url.path == '/v1/analyze') {
+        try {
+          final body = jsonDecode(req.body) as Map<String, dynamic>;
+          if ((body['request_id'] as String?)?.startsWith('verify-') ??
+              false) {
+            return http.Response(
+                jsonEncode(_proposalJson('text:${body['request_id']}')),
+                200);
+          }
+        } catch (_) {}
+      }
+      return handler(req);
+    }),
     requestTimeout: requestTimeout,
   );
   c = AppController(
@@ -329,7 +344,17 @@ void main() {
           () async {
         final h = await _gatewayController(
           handler: (req) async {
-            if (req.url.path == '/v1/analyze') return tc.respond();
+            if (req.url.path == '/v1/analyze') {
+              // Connect now verify-pings first; let the ping succeed,
+              // then fail the real message with the case response.
+              final body = jsonDecode(req.body) as Map<String, dynamic>;
+              if ((body['request_id'] as String).startsWith('verify-')) {
+                return http.Response(
+                    jsonEncode(_proposalJson('text:${body['request_id']}')),
+                    200);
+              }
+              return tc.respond();
+            }
             return _enrollOk(req);
           },
         );
@@ -353,8 +378,14 @@ void main() {
         requestTimeout: const Duration(milliseconds: 60),
         handler: (req) async {
           if (req.url.path == '/v1/analyze') {
-            await Future<void>.delayed(const Duration(milliseconds: 400));
             final body = jsonDecode(req.body) as Map<String, dynamic>;
+            // Ping succeeds instantly; real message times out.
+            if ((body['request_id'] as String).startsWith('verify-')) {
+              return http.Response(
+                  jsonEncode(_proposalJson('text:${body['request_id']}')),
+                  200);
+            }
+            await Future<void>.delayed(const Duration(milliseconds: 400));
             return http.Response(
                 jsonEncode(_proposalJson('text:${body['request_id']}')), 200);
           }
@@ -372,6 +403,12 @@ void main() {
       final h = await _gatewayController(
         handler: (req) async {
           if (req.url.path == '/v1/analyze') {
+            final body = jsonDecode(req.body) as Map<String, dynamic>;
+            if ((body['request_id'] as String).startsWith('verify-')) {
+              return http.Response(
+                  jsonEncode(_proposalJson('text:${body['request_id']}')),
+                  200);
+            }
             return http.Response('{"error":"rate_limited"}', 429,
                 headers: const {'retry-after': '300'});
           }
@@ -751,7 +788,7 @@ void main() {
       await tester.pumpWidget(
           MaterialApp(home: ChatScreen(controller: h.controller)));
       await tester.pumpAndSettle();
-      expect(find.text('Connected AI'), findsOneWidget);
+      expect(find.text('Aushadhi Saathi'), findsOneWidget);
       expect(find.text('Demo build'), findsNothing);
     });
   });

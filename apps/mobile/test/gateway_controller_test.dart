@@ -116,6 +116,7 @@ class _Harness {
 Future<_Harness> _gatewayController({
   required Future<http.Response> Function(http.Request) handler,
   String? initialToken,
+  bool pingSucceeds = true,
 }) async {
   final alarms = FakeAlarmScheduler();
   final store = MemoryByteStore();
@@ -127,7 +128,20 @@ Future<_Harness> _gatewayController({
     baseUrl: _base,
     tokenStore: tokenStore,
     mediaResolver: (id) => c.resolveEvidence(id),
-    httpClient: MockClient(handler),
+    httpClient: MockClient((req) async {
+      if (pingSucceeds && req.url.path == '/v1/analyze') {
+        try {
+          final body = jsonDecode(req.body) as Map<String, dynamic>;
+          if ((body['request_id'] as String?)?.startsWith('verify-') ??
+              false) {
+            return http.Response(
+                jsonEncode(_proposalJson('text:${body['request_id']}')),
+                200);
+          }
+        } catch (_) {}
+      }
+      return handler(req);
+    }),
   );
   c = AppController(
     repo: VaultRepository(vault),
@@ -193,6 +207,27 @@ void main() {
     expect(await h.controller.quickConnect(), isFalse);
     expect(h.controller.connectedAiActive, isFalse);
     expect(h.controller.gatewayError, contains('Settings'));
+  });
+
+  test('quickConnect stays honest when verify-ping fails (no false Connected)', () async {
+    final h = await _gatewayController(
+      pingSucceeds: false,
+      handler: (req) async {
+        if (req.url.path == '/v1/quick-enroll') {
+          return http.Response(
+              jsonEncode({'token': 'tok-quick-1', 'expires_at': 1}), 200);
+        }
+        if (req.url.path == '/v1/analyze') {
+          return http.Response('{"error":"ai_unavailable"}', 503);
+        }
+        return http.Response('{"ok":true}', 404);
+      },
+    );
+    expect(await h.controller.quickConnect(), isFalse,
+        reason: 'badge must never claim Connected before analyze works');
+    expect(h.controller.connectedAiActive, isFalse);
+    expect(h.controller.gatewayError, contains('Saathi'),
+        reason: 'error copy uses the friendlier name');
   });
 
   test('init restores connected gateway when a token already exists', () async {
@@ -421,7 +456,7 @@ void main() {
 
     expect(h.controller.connectedAiActive, isTrue);
     expect(h.controller.pendingDraft, isNull);
-    expect(_lastAssistantText(h.controller), contains('not available'));
+    expect(_lastAssistantText(h.controller), contains('busy right now'));
 
     await h.controller.retryLastFailed();
     expect(analyzeCalls, 2);
